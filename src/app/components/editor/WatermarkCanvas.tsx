@@ -25,8 +25,6 @@ interface WatermarkCanvasProps {
   onExport?: (dataUrl: string) => void;
 }
 
-const WATERMARK_RENDER_DEBOUNCE_MS = 60;
-
 function resolveExportFormat(mimeType: string | undefined): { format: ExportImageFormat; extension: string } {
   const normalized = mimeType?.toLowerCase() || '';
   if (normalized.includes('jpeg') || normalized.includes('jpg')) {
@@ -47,6 +45,7 @@ export function WatermarkCanvas({
   const currentImage = useImageStore((s) => s.images.find((img) => img.id === s.currentImageId) || null);
   const currentConfig = useWatermarkStore((s) => s.currentConfig);
   const lastRenderedImageRef = useRef<unknown>(null);
+  const loadedImageKeyRef = useRef<string | null>(null);
 
   const {
     canvasRef,
@@ -54,7 +53,7 @@ export function WatermarkCanvas({
     currentImage: canvasImage,
     watermarks,
     loadImage,
-    addWatermark,
+    replaceWatermark,
     clearAllWatermarks,
     exportImage,
     exportBlob,
@@ -66,9 +65,16 @@ export function WatermarkCanvas({
   });
   const labels = getCopy(locale).watermarkCanvas;
 
-  // 仅当选中的底图变更时重新加载画布，避免调整水印参数触发底图重载
+  // 仅当选中的底图真正切换时重载画布，避免因对象引用或水印变更触发底图重绘闪烁
   useEffect(() => {
-    if (!isReady || !currentImage) return;
+    if (!currentImage) {
+      loadedImageKeyRef.current = null;
+      return;
+    }
+    if (!isReady) return;
+
+    const imageKey = `${currentImage.id}:${currentImage.url}`;
+    if (loadedImageKeyRef.current === imageKey) return;
 
     let cancelled = false;
 
@@ -76,6 +82,7 @@ export function WatermarkCanvas({
       try {
         await loadImage(currentImage);
         if (cancelled) return;
+        loadedImageKeyRef.current = imageKey;
         fitToContainer();
       } catch (error) {
         if (!cancelled) {
@@ -91,7 +98,7 @@ export function WatermarkCanvas({
     };
   }, [isReady, currentImage, loadImage, fitToContainer]);
 
-  // 当底图就绪或水印配置变化时刷新水印：切图立即渲染，连续调参防抖并取消过期任务
+  // 按动画帧合批并原子替换水印：先完整构造新水印再同帧替换旧水印，彻底消除闪烁
   useEffect(() => {
     if (!isReady || !canvasImage) return;
 
@@ -101,9 +108,7 @@ export function WatermarkCanvas({
 
     const runRender = async () => {
       try {
-        clearAllWatermarks();
-        if (cancelled || !currentConfig.enabled) return;
-        await addWatermark(currentConfig);
+        await replaceWatermark(currentConfig, () => cancelled);
       } catch (error) {
         if (!cancelled) {
           console.error('Failed to update watermark:', error);
@@ -118,15 +123,15 @@ export function WatermarkCanvas({
       };
     }
 
-    const timer = setTimeout(() => {
+    const frameId = requestAnimationFrame(() => {
       void runRender();
-    }, WATERMARK_RENDER_DEBOUNCE_MS);
+    });
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      cancelAnimationFrame(frameId);
     };
-  }, [isReady, canvasImage, currentConfig, clearAllWatermarks, addWatermark]);
+  }, [isReady, canvasImage, currentConfig, replaceWatermark]);
 
   // 保留原格式（含 WebP）导出单图，优先使用 Blob 降低内存开销
   const handleExport = useCallback(async () => {

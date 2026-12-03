@@ -20,6 +20,62 @@ import {
 FabricObject.ownDefaults.originX = 'left';
 FabricObject.ownDefaults.originY = 'top';
 
+// 显式追踪底图对象与已解码水印图片缓存，避免依赖脆弱的 obj.type 猜测或调参时重复解码
+const backgroundObjects = new WeakSet<FabricObject>();
+const fullscreenPatternCanvases = new WeakMap<FabricObject, fabric.StaticCanvas>();
+const watermarkImageCache = new Map<string, Promise<HTMLImageElement>>();
+const MAX_WATERMARK_IMAGE_CACHE = 16;
+
+function loadCachedImageElement(url: string): Promise<HTMLImageElement> {
+  const existing = watermarkImageCache.get(url);
+  if (existing) {
+    // 命中缓存后移到 Map 末尾实现 LRU
+    watermarkImageCache.delete(url);
+    watermarkImageCache.set(url, existing);
+    return existing;
+  }
+
+  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    if (!url.startsWith('blob:') && !url.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => resolve(img);
+    img.onerror = () => {
+      watermarkImageCache.delete(url);
+      reject(new Error('Failed to load watermark image'));
+    };
+    img.src = url;
+  });
+
+  if (watermarkImageCache.size >= MAX_WATERMARK_IMAGE_CACHE) {
+    const oldestKey = watermarkImageCache.keys().next().value;
+    if (oldestKey) watermarkImageCache.delete(oldestKey);
+  }
+  watermarkImageCache.set(url, promise);
+  return promise;
+}
+
+function getWatermarkObjects(canvas: Canvas): FabricObject[] {
+  const objects = canvas.getObjects();
+  return objects.filter((obj, index) => {
+    if (backgroundObjects.has(obj)) return false;
+    // 兼容未通过 loadImageToCanvas 添加的底图（首层图片对象）
+    if (index === 0 && obj.type?.toLowerCase() === 'image') return false;
+    return true;
+  });
+}
+
+function disposeRemovedWatermarks(objects: FabricObject[]): void {
+  for (const obj of objects) {
+    const patternCanvas = fullscreenPatternCanvases.get(obj);
+    if (patternCanvas) {
+      fullscreenPatternCanvases.delete(obj);
+      void patternCanvas.dispose().catch(() => undefined);
+    }
+  }
+}
+
 // 默认Canvas配置
 export const DEFAULT_CANVAS_CONFIG: CanvasConfig = {
   width: 800,
@@ -110,18 +166,16 @@ export function loadImageToCanvas(
         evented: false,
       });
 
-      // {{ Shrimp-X: Modify - 修复sendToBack方法调用错误. Approval: Cunzhi(ID:timestamp). }}
-      // 清空Canvas并添加图片
+      // 标记底图对象，避免清理水印时误删底图
+      backgroundObjects.add(img);
+
+      // 原子清空并添加底图，避免多次中间重绘
+      const prevRenderOnAddRemove = canvas.renderOnAddRemove;
+      canvas.renderOnAddRemove = false;
+      disposeRemovedWatermarks(getWatermarkObjects(canvas));
       canvas.clear();
       canvas.add(img);
-
-      // 将图片移到最底层
-      try {
-        canvas.bringObjectToFront?.(img);
-      } catch {
-        // 继续执行，不影响主要功能
-      }
-
+      canvas.renderOnAddRemove = prevRenderOnAddRemove;
       canvas.renderAll();
       resolve(img);
     }).catch(reject);
@@ -323,12 +377,8 @@ export function createImageWatermark(
     return Promise.resolve(null);
   }
 
-  return FabricImage.fromURL(
-    config.imageStyle.imageUrl,
-    {
-      crossOrigin: 'anonymous'
-    }
-  ).then((img) => {
+  return loadCachedImageElement(config.imageStyle.imageUrl).then((imgElement) => {
+    const img = new FabricImage(imgElement);
     if (!img) {
       throw new Error('Failed to load watermark image');
     }
@@ -616,11 +666,9 @@ export async function createFullscreenWatermark(
     const finalScaleRatio = Math.max(scaleRatio, 1.0);
 
     if (fullscreenStyle.mode === 'image' && fullscreenStyle.imageUrl) {
-      // {{ Shrimp-X: Add - 支持图片全屏水印模式. Approval: Cunzhi(ID:timestamp). }}
-      // 图片模式
-      const fabricImage = await FabricImage.fromURL(fullscreenStyle.imageUrl, {
-        crossOrigin: 'anonymous'
-      });
+      // 使用已缓存解码的水印图片，避免调参时反复异步解码导致闪烁与卡顿
+      const imgElement = await loadCachedImageElement(fullscreenStyle.imageUrl);
+      const fabricImage = new FabricImage(imgElement);
 
       if (!fabricImage) {
         throw new Error('Failed to load fullscreen watermark image');
@@ -679,7 +727,7 @@ export async function createFullscreenWatermark(
       offsetY: offset.offsetY,
     });
 
-    // 7. 创建覆盖整个画布的矩形
+    // 7. 创建覆盖整个画布的矩形并登记离屏 patternCanvas 以便移除时释放
     const fullscreenRect = new Rect({
       left: 0,
       top: 0,
@@ -691,9 +739,85 @@ export async function createFullscreenWatermark(
       originX: 'left',
       originY: 'top',
     });
+    fullscreenPatternCanvases.set(fullscreenRect, patternCanvas);
 
     return fullscreenRect;
 
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 在内存中构建水印 Fabric 对象（不触发画布清空或渲染）
+ */
+async function buildWatermarkObject(
+  canvas: Canvas,
+  config: WatermarkConfig
+): Promise<FabricObject | null> {
+  if (!config.enabled) return null;
+
+  const currentZoom = canvas.getZoom();
+  const displayWidth = canvas.getWidth();
+  const displayHeight = canvas.getHeight();
+  const canvasWidth = Math.round(displayWidth / currentZoom);
+  const canvasHeight = Math.round(displayHeight / currentZoom);
+
+  switch (config.type) {
+    case 'text':
+      return createTextWatermark(config, canvasWidth, canvasHeight);
+    case 'image':
+      return createImageWatermark(config, canvasWidth, canvasHeight);
+    case 'fullscreen':
+      return createFullscreenWatermark(config, canvasWidth, canvasHeight);
+    default:
+      return null;
+  }
+}
+
+/**
+ * 原子替换画布上的水印：先完整构建新水印对象，再在同一帧内关闭中间重绘完成“移除旧水印 + 添加新水印”，
+ * 彻底消除“先清空渲染无水印帧 -> 再异步渲染新水印帧”造成的闪烁。
+ */
+export async function replaceWatermarkOnCanvas(
+  canvas: Canvas,
+  config: WatermarkConfig,
+  shouldCancel?: () => boolean
+): Promise<FabricWatermarkObject | null> {
+  try {
+    const nextObject = await buildWatermarkObject(canvas, config);
+
+    if (shouldCancel?.()) {
+      if (nextObject) disposeRemovedWatermarks([nextObject]);
+      return null;
+    }
+
+    const oldWatermarks = getWatermarkObjects(canvas);
+    const prevRenderOnAddRemove = canvas.renderOnAddRemove;
+    canvas.renderOnAddRemove = false;
+
+    try {
+      if (oldWatermarks.length > 0) {
+        canvas.remove(...oldWatermarks);
+      }
+      if (nextObject) {
+        canvas.add(nextObject);
+      }
+    } finally {
+      canvas.renderOnAddRemove = prevRenderOnAddRemove;
+    }
+
+    disposeRemovedWatermarks(oldWatermarks);
+    canvas.requestRenderAll();
+
+    if (!nextObject) return null;
+
+    return {
+      id: config.id,
+      type: config.type === 'fullscreen' ? 'fullscreen' : config.type,
+      fabricObject: nextObject,
+      config,
+    };
   } catch {
     return null;
   }
@@ -706,42 +830,15 @@ export async function applyWatermarkToCanvas(
   canvas: Canvas,
   config: WatermarkConfig
 ): Promise<FabricWatermarkObject | null> {
-  let fabricObject: FabricObject | null = null;
-
   try {
-    // {{ Shrimp-X: Modify - 修复Canvas逻辑尺寸获取，使用真正的原始尺寸. Approval: Cunzhi(ID:timestamp). }}
-    // 获取Canvas的真正逻辑尺寸（未缩放的原始尺寸）
-    const currentZoom = canvas.getZoom();
-    const displayWidth = canvas.getWidth();
-    const displayHeight = canvas.getHeight();
-
-    // 计算真正的逻辑尺寸：显示尺寸 / 缩放比例
-    const canvasWidth = Math.round(displayWidth / currentZoom);
-    const canvasHeight = Math.round(displayHeight / currentZoom);
-
-    switch (config.type) {
-      case 'text':
-        fabricObject = createTextWatermark(config, canvasWidth, canvasHeight);
-        break;
-
-      case 'image':
-        fabricObject = await createImageWatermark(config, canvasWidth, canvasHeight);
-        break;
-
-      case 'fullscreen':
-        // {{ Shrimp-X: Modify - 使用新的createFullscreenWatermark函数实现真正的全屏平铺水印，支持图片模式. Approval: Cunzhi(ID:timestamp). }}
-        fabricObject = await createFullscreenWatermark(config, canvasWidth, canvasHeight);
-        break;
-
-      default:
-        return null;
-    }
-
+    const fabricObject = await buildWatermarkObject(canvas, config);
     if (!fabricObject) return null;
 
-    // 添加到Canvas
+    const prevRenderOnAddRemove = canvas.renderOnAddRemove;
+    canvas.renderOnAddRemove = false;
     canvas.add(fabricObject);
-    canvas.renderAll();
+    canvas.renderOnAddRemove = prevRenderOnAddRemove;
+    canvas.requestRenderAll();
 
     return {
       id: config.id,
@@ -761,27 +858,27 @@ export function removeWatermarkFromCanvas(
   canvas: Canvas,
   watermarkObject: FabricWatermarkObject
 ): void {
+  const prevRenderOnAddRemove = canvas.renderOnAddRemove;
+  canvas.renderOnAddRemove = false;
   canvas.remove(watermarkObject.fabricObject);
-  canvas.renderAll();
+  canvas.renderOnAddRemove = prevRenderOnAddRemove;
+  disposeRemovedWatermarks([watermarkObject.fabricObject]);
+  canvas.requestRenderAll();
 }
 
 /**
  * 清除所有水印
  */
 export function clearWatermarks(canvas: Canvas): void {
-  const objects = canvas.getObjects();
-  // {{ Shrimp-X: Modify - 添加对全屏水印(rect类型)的识别和清除支持. Approval: Cunzhi(ID:timestamp). }}
-  const watermarks = objects.filter(obj => {
-    // 排除背景图片（通常是第一个对象）
-    if (obj === objects[0] && obj.type === 'image') {
-      return false;
-    }
-    // 识别水印对象：文字水印、图片水印、全屏水印(rect)
-    return obj.type === 'text' || obj.type === 'image' || obj.type === 'rect';
-  });
+  const watermarks = getWatermarkObjects(canvas);
+  if (watermarks.length === 0) return;
 
-  watermarks.forEach(obj => canvas.remove(obj));
-  canvas.renderAll();
+  const prevRenderOnAddRemove = canvas.renderOnAddRemove;
+  canvas.renderOnAddRemove = false;
+  canvas.remove(...watermarks);
+  canvas.renderOnAddRemove = prevRenderOnAddRemove;
+  disposeRemovedWatermarks(watermarks);
+  canvas.requestRenderAll();
 }
 
 export type ExportImageFormat = 'png' | 'jpeg' | 'webp';
@@ -791,7 +888,10 @@ export type ExportImageFormat = 'png' | 'jpeg' | 'webp';
  */
 function getExportMultiplier(canvas: Canvas): number {
   const objects = canvas.getObjects();
-  const backgroundImage = objects.find((obj) => obj.type === 'image') as FabricImage | undefined;
+  const backgroundImage = (
+    objects.find((obj) => backgroundObjects.has(obj)) ??
+    objects.find((obj) => obj.type?.toLowerCase() === 'image')
+  ) as FabricImage | undefined;
 
   if (!backgroundImage) return 1;
 

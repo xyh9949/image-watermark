@@ -8,6 +8,7 @@ import {
   initializeCanvas,
   loadImageToCanvas,
   applyWatermarkToCanvas,
+  replaceWatermarkOnCanvas,
   removeWatermarkFromCanvas,
   clearWatermarks,
   exportCanvasAsImage,
@@ -42,6 +43,7 @@ interface UseCanvasReturn {
 
   // 水印操作
   addWatermark: (config: WatermarkConfig) => Promise<FabricWatermarkObject | null>;
+  replaceWatermark: (config: WatermarkConfig, shouldCancel?: () => boolean) => Promise<FabricWatermarkObject | null>;
   removeWatermark: (watermarkId: string) => void;
   updateWatermark: (watermarkId: string, config: WatermarkConfig) => Promise<void>;
   clearAllWatermarks: () => void;
@@ -59,6 +61,7 @@ interface UseCanvasReturn {
 
 export function useCanvas(options: UseCanvasOptions = {}): UseCanvasReturn {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const lastCssSizeRef = useRef<{ width: number; height: number } | null>(null);
   const optionsRef = useRef(options);
 
   useEffect(() => {
@@ -170,6 +173,16 @@ export function useCanvas(options: UseCanvasOptions = {}): UseCanvasReturn {
       newWidth = containerHeight * canvasAspectRatio;
     }
 
+    const prevSize = lastCssSizeRef.current;
+    if (
+      prevSize &&
+      Math.abs(prevSize.width - newWidth) < 0.5 &&
+      Math.abs(prevSize.height - newHeight) < 0.5
+    ) {
+      return;
+    }
+
+    lastCssSizeRef.current = { width: newWidth, height: newHeight };
     canvas.setDimensions(
       { width: newWidth, height: newHeight },
       { cssOnly: true }
@@ -183,32 +196,44 @@ export function useCanvas(options: UseCanvasOptions = {}): UseCanvasReturn {
     setWatermarks([]);
   }, [canvas]);
 
-  // 加载图片并在下一帧适配容器尺寸
+  // 加载图片并同步适配容器尺寸，避免切图时先以原始像素闪现再缩放
   const loadImage = useCallback(async (imageInfo: ImageInfo) => {
     if (!canvas) return;
 
+    lastCssSizeRef.current = null;
     const image = await loadImageToCanvas(canvas, imageInfo);
-    clearWatermarks(canvas);
+    try {
+      fitToContainer();
+    } catch {}
     setWatermarks([]);
     setCurrentImage(image);
-
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => {
-        try {
-          fitToContainer();
-        } catch {}
-        resolve();
-      });
-    });
   }, [canvas, fitToContainer]);
 
   // 清除图片
   const clearImage = useCallback(() => {
     if (!canvas) return;
+    lastCssSizeRef.current = null;
     canvas.clear();
     setCurrentImage(null);
     setWatermarks([]);
   }, [canvas]);
+
+  // 原子替换水印（不先清空画布渲染无水印帧，彻底消除调参闪烁）
+  const replaceWatermark = useCallback(
+    async (config: WatermarkConfig, shouldCancel?: () => boolean): Promise<FabricWatermarkObject | null> => {
+      if (!canvas) return null;
+
+      const watermarkObject = await replaceWatermarkOnCanvas(canvas, config, shouldCancel);
+      if (shouldCancel?.()) return null;
+
+      setWatermarks((prev) => {
+        if (!watermarkObject) return prev.length === 0 ? prev : [];
+        return [watermarkObject];
+      });
+      return watermarkObject;
+    },
+    [canvas]
+  );
 
   // 添加水印
   const addWatermark = useCallback(async (config: WatermarkConfig): Promise<FabricWatermarkObject | null> => {
@@ -243,18 +268,8 @@ export function useCanvas(options: UseCanvasOptions = {}): UseCanvasReturn {
 
   // 更新水印
   const updateWatermark = useCallback(async (_watermarkId: string, config: WatermarkConfig) => {
-    if (!canvas) return;
-
-    try {
-      clearWatermarks(canvas);
-      setWatermarks([]);
-      const watermarkObject = await applyWatermarkToCanvas(canvas, config);
-      if (watermarkObject) {
-        setWatermarks([watermarkObject]);
-        canvas.renderAll();
-      }
-    } catch {}
-  }, [canvas]);
+    await replaceWatermark(config);
+  }, [replaceWatermark]);
 
   // 导出图片（DataURL）
   const exportImage = useCallback((format: ExportImageFormat = 'png', quality: number = 1.0): string | null => {
@@ -322,6 +337,7 @@ export function useCanvas(options: UseCanvasOptions = {}): UseCanvasReturn {
     loadImage,
     clearImage,
     addWatermark,
+    replaceWatermark,
     removeWatermark,
     updateWatermark,
     clearAllWatermarks,
