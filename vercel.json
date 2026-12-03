@@ -6,7 +6,7 @@
   "outputDirectory": ".next",
   "functions": {
     "src/app/api/health/route.ts": {
-      "maxDuration": 30
+      "maxDuration": 10
     }
   },
   "regions": ["hnd1"],

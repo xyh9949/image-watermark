@@ -1,23 +1,22 @@
 'use client';
 
-/* eslint-disable @next/next/no-img-element -- User-selected data URL previews cannot be optimized by next/image. */
-
 import React, { useEffect, useState, useRef } from 'react';
-import { Select, Tabs, Checkbox, ColorPicker, Alert as AntAlert } from 'antd';
+import { Tabs, Alert as AntAlert } from 'antd';
 import { Disclosure } from '@/components/ui/disclosure';
-import { LocalUpload } from '@/components/ui/local-upload';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
-import { Slider } from '@/components/ui/slider';
 import { Progress } from '@/components/ui/progress';
 import { Switch } from '@/components/ui/switch';
-import { ArrowUpLeft, ArrowUp, ArrowUpRight, ArrowLeft, Dot, ArrowRight, ArrowDownLeft, ArrowDown, ArrowDownRight, Play, Square, Plus, X } from 'lucide-react';
+import { Play, Square } from 'lucide-react';
 import { useWatermarkStore, useImageStore } from '@/app/lib/stores';
-import { WatermarkPosition } from '@/app/types';
 import type { BatchWatermarkProcessor, BatchProcessingResult } from '@/app/lib/watermark/batchProcessor';
 import { generatePreviewFileName, DEFAULT_FILENAME_TEMPLATE, isValidTemplate } from '@/app/lib/utils/renamingUtils';
 import { DEFAULT_LOCALE, getCopy, type Locale } from '@/app/lib/i18n';
+import { TextWatermarkPanel } from './TextWatermarkPanel';
+import { ImageWatermarkPanel } from './ImageWatermarkPanel';
+import { FullscreenWatermarkPanel } from './FullscreenWatermarkPanel';
+import { PositionControlPanel } from './PositionControlPanel';
 
 interface WatermarkControlsProps {
   className?: string;
@@ -25,33 +24,32 @@ interface WatermarkControlsProps {
 }
 
 export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: WatermarkControlsProps) {
-  const {
-    currentConfig,
-    updateTextStyle,
-    updateImageStyle, // {{ Shrimp-X: Add - 添加缺失的updateImageStyle函数导入. Approval: Cunzhi(ID:timestamp). }}
-    updateFullscreenStyle, // {{ Shrimp-X: Add - 添加全屏水印样式更新函数. Approval: Cunzhi(ID:timestamp). }}
-    updatePosition,
-    setWatermarkType,
-    setPosition,
-    updateConfig,
+  // 按需订阅字段，避免无关状态变化触发整个控制面板重渲染
+  const currentConfig = useWatermarkStore((s) => s.currentConfig);
+  const updateTextStyle = useWatermarkStore((s) => s.updateTextStyle);
+  const updateImageStyle = useWatermarkStore((s) => s.updateImageStyle);
+  const updateFullscreenStyle = useWatermarkStore((s) => s.updateFullscreenStyle);
+  const updatePosition = useWatermarkStore((s) => s.updatePosition);
+  const setWatermarkType = useWatermarkStore((s) => s.setWatermarkType);
+  const setPosition = useWatermarkStore((s) => s.setPosition);
+  const updateConfig = useWatermarkStore((s) => s.updateConfig);
+  const setScaleMode = useWatermarkStore((s) => s.setScaleMode);
+  const updateAdaptive = useWatermarkStore((s) => s.updateAdaptive);
 
-    setScaleMode,
-    updateAdaptive,
-  } = useWatermarkStore();
+  const images = useImageStore((s) => s.images);
+  const imageCount = images.length;
 
-  const { images, hasImages, getImageCount } = useImageStore();
-
-  // 批量处理状态
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingProgress, setProcessingProgress] = useState(0);
   const [currentProcessingImage, setCurrentProcessingImage] = useState('');
   const [processingResults, setProcessingResults] = useState<BatchProcessingResult[]>([]);
   const [processingError, setProcessingError] = useState<string | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
+  const [fileNameTemplate, setFileNameTemplate] = useState(DEFAULT_FILENAME_TEMPLATE);
+
   const processorRef = useRef<BatchWatermarkProcessor | null>(null);
   const mountedRef = useRef(true);
 
-  // 页面离开时停止批处理并释放离屏画布；异步加载完成后也不能创建遗留实例。
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -61,18 +59,6 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
     };
   }, []);
 
-  // {{ Shrimp-X: Add - 图片水印上传状态管理. Approval: Cunzhi(ID:timestamp). }}
-  // 图片水印状态
-  const [watermarkImage, setWatermarkImage] = useState<File | null>(null);
-  const [watermarkImageUrl, setWatermarkImageUrl] = useState<string | null>(null);
-  const [isUploadingWatermark, setIsUploadingWatermark] = useState(false);
-
-  // 全屏水印图片上传状态
-  const [isUploadingFullscreenImage, setIsUploadingFullscreenImage] = useState(false);
-
-  // {{ Shrimp-X: Add - 文件名模板状态. Approval: Cunzhi(ID:timestamp). }}
-  // 文件命名设置
-  const [fileNameTemplate, setFileNameTemplate] = useState(DEFAULT_FILENAME_TEMPLATE);
   const labels = getCopy(locale).watermarkControls;
   const workspace = getCopy(locale).workspace;
   const usesEnglishDefaults = locale === 'en';
@@ -102,17 +88,8 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
     updateFullscreenStyle,
   ]);
 
-
-
-
-
-
-
-
-
-  // 批量处理函数
   const handleStartProcessing = async () => {
-    if (!hasImages() || !currentConfig.enabled) return;
+    if (imageCount === 0 || !currentConfig.enabled) return;
 
     setIsProcessing(true);
     setProcessingProgress(0);
@@ -121,9 +98,7 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
     setProcessingResults([]);
 
     try {
-      // 创建处理器
       if (!processorRef.current) {
-        // 批处理引擎仅在用户开始导出时加载。
         const { BatchWatermarkProcessor } = await import('@/app/lib/watermark/batchProcessor');
         if (!mountedRef.current) return;
         processorRef.current = new BatchWatermarkProcessor();
@@ -131,11 +106,11 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
 
       const processor = processorRef.current;
 
-      // 开始批量处理
       await processor.processBatch({
         watermarkConfig: currentConfig,
-        images: images,
+        images,
         onProgress: (progress, imageName) => {
+          if (!mountedRef.current) return;
           setProcessingProgress(progress);
           setCurrentProcessingImage(imageName);
         },
@@ -144,1128 +119,212 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
           setProcessingResults(results);
           setIsProcessing(false);
 
-          // 自动下载结果
           try {
-            // {{ Shrimp-X: Modify - 传递文件名模板参数. Approval: Cunzhi(ID:timestamp). }}
             const { downloadBatchResults } = await import('@/app/lib/watermark/batchProcessor');
             await downloadBatchResults(results, undefined, fileNameTemplate);
           } catch {
-            setProcessingError(labels.downloadFailed);
+            if (mountedRef.current) {
+              setProcessingError(labels.downloadFailed);
+            }
           }
         },
-        onImageComplete: () => {
-          // 处理完成回调
-        },
         onError: (error) => {
-          setProcessingError(error.message);
+          if (mountedRef.current) {
+            setProcessingError(error.message);
+          }
         },
-        // {{ Shrimp-X: Modify - 移除硬编码格式，保留原始图片格式. Approval: Cunzhi(ID:timestamp). }}
-        quality: 0.92 // 提高默认质量，不指定 format 以保留原始格式
+        quality: 0.92,
       });
-
     } catch (error) {
-      setProcessingError(error instanceof Error ? error.message : labels.processFailed);
-      setIsProcessing(false);
+      if (mountedRef.current) {
+        setProcessingError(error instanceof Error ? error.message : labels.processFailed);
+        setIsProcessing(false);
+      }
     }
   };
 
   const handleStopProcessing = () => {
-    if (processorRef.current) {
-      processorRef.current.stop();
-    }
+    processorRef.current?.stop();
     setIsProcessing(false);
-  };
-
-
-
-  // {{ Shrimp-X: Add - 图片水印上传处理函数. Approval: Cunzhi(ID:timestamp). }}
-  // Ant Design 仅传入本地文件；沿用 5MB 校验与原水印图片解码流程。
-  const handleWatermarkImageUpload = async (files: File[]) => {
-    const file = files[0];
-    if (!file) return;
-    setControlError(null);
-
-    // 验证文件类型
-    if (!file.type.startsWith('image/')) {
-      setControlError(labels.chooseImageFile);
-      return;
-    }
-
-    // 验证文件大小 (最大5MB)
-    if (file.size > 5 * 1024 * 1024) {
-      setControlError(labels.imageTooLarge);
-      return;
-    }
-
-    setIsUploadingWatermark(true);
-
-    try {
-      // 创建图片URL
-      const imageUrl = URL.createObjectURL(file);
-
-      // 获取图片尺寸
-      const img = new Image();
-      img.onload = () => {
-        setWatermarkImage(file);
-        setWatermarkImageUrl(imageUrl);
-
-        // {{ Shrimp-X: Modify - 修复图片水印配置，使用比例缩放. Approval: Cunzhi(ID:timestamp). }}
-        // 更新水印配置为图片类型
-        setWatermarkType('image');
-        updateImageStyle({
-          imageUrl: imageUrl,
-          width: img.width, // 保存原始尺寸用于计算
-          height: img.height, // 保存原始尺寸用于计算
-          scale: 1.0, // 默认100%缩放
-          opacity: 0.8,
-          rotation: 0,
-          blendMode: 'normal',
-          maintainAspectRatio: true
-        });
-
-        setIsUploadingWatermark(false);
-      };
-
-      img.onerror = () => {
-        URL.revokeObjectURL(imageUrl);
-        setControlError(labels.imageLoadFailed);
-        setIsUploadingWatermark(false);
-      };
-
-      img.src = imageUrl;
-    } catch (error) {
-      console.error('上传水印图片失败:', error);
-      setControlError(labels.uploadFailed);
-      setIsUploadingWatermark(false);
-    }
-  };
-
-  // 移除水印图片
-  const handleRemoveWatermarkImage = () => {
-    if (watermarkImageUrl) {
-      URL.revokeObjectURL(watermarkImageUrl);
-    }
-    setWatermarkImage(null);
-    setWatermarkImageUrl(null);
-
-    // 切换回文字水印
-    setWatermarkType('text');
-  };
-
-  // 九宫格位置映射
-  const positionGrid: WatermarkPosition[] = [
-    'top-left', 'top-center', 'top-right',
-    'middle-left', 'middle-center', 'middle-right',
-    'bottom-left', 'bottom-center', 'bottom-right'
-  ];
-
-  const positionLabels: Record<WatermarkPosition, string> = {
-    'top-left': labels.positions['top-left'],
-    'top-center': labels.positions['top-center'],
-    'top-right': labels.positions['top-right'],
-    'middle-left': labels.positions['middle-left'],
-    'middle-center': labels.positions['middle-center'],
-    'middle-right': labels.positions['middle-right'],
-    'bottom-left': labels.positions['bottom-left'],
-    'bottom-center': labels.positions['bottom-center'],
-    'bottom-right': labels.positions['bottom-right'],
-    'custom': labels.positions.custom
-  };
-  const positionIcons = [ArrowUpLeft, ArrowUp, ArrowUpRight, ArrowLeft, Dot, ArrowRight, ArrowDownLeft, ArrowDown, ArrowDownRight];
-
-  // 处理文字内容变化
-  const handleTextChange = (value: string) => {
-    updateTextStyle({ content: value });
-  };
-
-  // 处理字体大小变化
-  const handleFontSizeChange = (value: number[]) => {
-    updateTextStyle({ fontSize: value[0] });
-  };
-
-  // 处理颜色变化
-  const handleColorChange = (value: string) => {
-    updateTextStyle({ color: value });
-  };
-
-  // 处理透明度变化
-  const handleOpacityChange = (value: number[]) => {
-    updateTextStyle({ opacity: value[0] / 100 });
-  };
-
-  // 处理字体选择
-  const handleFontFamilyChange = (value: string) => {
-    updateTextStyle({ fontFamily: value });
-  };
-
-  // 处理字重变化
-  const handleFontWeightChange = (value: string) => {
-    updateTextStyle({ fontWeight: value as 'normal' | 'bold' | '100' | '300' | '500' | '700' | '900' });
-  };
-
-  // 处理位置选择
-  const handlePositionSelect = (position: WatermarkPosition) => {
-    setPosition(position);
-  };
-
-  // 切换水印启用状态
-  const toggleWatermark = () => {
-    updateConfig({ enabled: !currentConfig.enabled });
-  };
-
-  // {{ Shrimp-X: Add - 全屏水印图片上传处理函数. Approval: Cunzhi(ID:timestamp). }}
-  // 处理全屏水印图片上传
-  const handleFullscreenImageUpload = async (files: File[]) => {
-    const file = files[0];
-    if (!file) return;
-    setControlError(null);
-
-    // 验证文件类型
-    if (!file.type.startsWith('image/')) {
-      setControlError(labels.chooseImageFile);
-      return;
-    }
-
-    // 验证文件大小 (最大5MB)
-    if (file.size > 5 * 1024 * 1024) {
-      setControlError(labels.imageTooLarge);
-      return;
-    }
-
-    setIsUploadingFullscreenImage(true);
-
-    try {
-      // 创建 FileReader 来读取文件
-      const reader = new FileReader();
-
-      reader.onload = (e) => {
-        const imageUrl = e.target?.result as string;
-        if (imageUrl) {
-          // 更新全屏水印样式
-          updateFullscreenStyle({ imageUrl });
-
-          // 创建临时图片来获取原始尺寸并设置合适的缩放比例
-          const img = new Image();
-          img.onload = () => {
-            // 保存原始尺寸
-            const originalWidth = img.width;
-            const originalHeight = img.height;
-
-            // 根据图片尺寸设置合适的默认缩放比例
-            // 目标：让最大边长约为100-150px
-            const maxDimension = Math.max(originalWidth, originalHeight);
-            const targetSize = 120; // 目标尺寸
-            let defaultScale = targetSize / maxDimension;
-
-            // 限制缩放范围在 0.01 - 3.0 之间
-            defaultScale = Math.max(0.01, Math.min(3.0, defaultScale));
-
-            updateFullscreenStyle({
-              imageScale: defaultScale,
-              imageOriginalWidth: originalWidth,
-              imageOriginalHeight: originalHeight
-            });
-          };
-          img.src = imageUrl;
-        }
-      };
-
-      reader.onerror = () => {
-        setControlError(labels.imageReadFailed);
-        setIsUploadingFullscreenImage(false);
-      };
-
-      // 读取文件为 Data URL
-      reader.readAsDataURL(file);
-
-    } catch (error) {
-      console.error('图片上传失败:', error);
-      setControlError(labels.imageUploadFailed);
-      setIsUploadingFullscreenImage(false);
-    } finally {
-      // 文件输入由 LocalUpload 统一重置，允许重复选择同一张图片。
-      setTimeout(() => setIsUploadingFullscreenImage(false), 500);
-    }
   };
 
   return (
     <section className={`tool-control-panel ${className}`}>
-        {/* 标题栏 */}
-        <div className="tool-panel-heading">
-          <div>
-            <h2 className="text-lg font-semibold">{labels.settings}</h2>
-          </div>
-          <Switch checked={currentConfig.enabled} onCheckedChange={toggleWatermark} aria-label={labels.settings} />
+      <div className="tool-panel-heading">
+        <div>
+          <h2 className="text-lg font-semibold">{labels.settings}</h2>
         </div>
+        <Switch
+          checked={currentConfig.enabled}
+          onCheckedChange={() => updateConfig({ enabled: !currentConfig.enabled })}
+          aria-label={labels.settings}
+        />
+      </div>
+
       <div className="tool-control-body space-y-4">
         {controlError && (
           <AntAlert type="error" title={controlError} showIcon closable={{ onClose: () => setControlError(null) }} />
         )}
 
-        {/* 水印类型选择 */}
-        <Tabs activeKey={currentConfig.type}
+        <Tabs
+          activeKey={currentConfig.type}
           onChange={(value) => setWatermarkType(value as 'text' | 'image' | 'fullscreen')}
-          className="w-full" items={[{ key: "text", label: labels.text, children: <div className="space-y-4">
-            {/* 水印文字 */}
-            <div className="space-y-2">
-              <Label htmlFor="watermark-text">{labels.watermarkText}</Label>
-              <Input
-                id="watermark-text"
-                type="text"
-                placeholder={labels.watermarkTextPlaceholder}
-                value={currentConfig.textStyle?.content || ''}
-                onChange={(e) => handleTextChange(e.target.value)}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-            {/* 字体选择 */}
-            <div className="space-y-2">
-              <Label>{labels.font}</Label>
-              <Select aria-label={labels.font} value={currentConfig.textStyle?.fontFamily || 'Arial'}
-                onChange={handleFontFamilyChange} placeholder={labels.chooseFont} options={[{ value: "Arial", label: "Arial" }, { value: "Helvetica", label: "Helvetica" }, { value: "Times New Roman", label: "Times New Roman" }, { value: "Georgia", label: "Georgia" }, { value: "Verdana", label: "Verdana" }, { value: "Microsoft YaHei", label: labels.microsoftYaHei }, { value: "SimHei", label: labels.simHei }, { value: "SimSun", label: labels.simSun }]} />
-            </div>
-            <div className="space-y-2">
-              <Label>{labels.fontWeight}</Label>
-              <Select aria-label={labels.fontWeight} value={currentConfig.textStyle?.fontWeight || 'normal'} onChange={handleFontWeightChange} placeholder={labels.chooseWeight} options={[{ value: "normal", label: labels.normal }, { value: "bold", label: labels.bold }, { value: "100", label: labels.thin }, { value: "300", label: labels.light }, { value: "500", label: labels.medium }, { value: "700", label: labels.heavy }, { value: "900", label: labels.black }]} />
-            </div>
-            </div>
-            {/* 水印模式 */}
-            <div className="space-y-2">
-              <Label>{labels.mode}</Label>
-              <Select aria-label={labels.mode} value={currentConfig.scaleMode}
-                onChange={(value) => setScaleMode(value as 'percentage' | 'fixed' | 'adaptive')} placeholder={labels.chooseMode} options={[{ value: "adaptive", label: labels.adaptiveMode }, { value: "percentage", label: labels.percentageMode }, { value: "fixed", label: labels.fixedMode }]} />
-              <div className="text-xs text-gray-500">
-                {currentConfig.scaleMode === 'percentage' && labels.percentageHelp}
-                {currentConfig.scaleMode === 'fixed' && labels.fixedHelp}
-              </div>
-            </div>
-
-            {/* 比例控制 */}
-            {currentConfig.scaleMode === 'percentage' && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label>{labels.watermarkRatio}</Label>
-                  <div className="flex items-center space-x-2">
-                    <Input aria-label={labels.watermarkRatio}
-                      type="number"
-                      value={(currentConfig.adaptive.scaleRatio * 100).toFixed(1)}
-                      onChange={(e) => {
-                        const value = Math.max(0.1, Math.min(100, parseFloat(e.target.value) || 0.1));
-                        updateAdaptive({ scaleRatio: value / 100 });
-                      }}
-                      className="w-16 px-2 py-1 text-sm border rounded"
-                      min="0.1"
-                      max="100"
-                      step="0.1"
-                    />
-                    <span className="text-sm text-gray-500">%</span>
-                  </div>
-                </div>
-                <Slider aria-label={labels.watermarkRatio}
-                  value={[currentConfig.adaptive.scaleRatio * 100]}
-                  onValueChange={(value) => updateAdaptive({ scaleRatio: value[0] / 100 })}
-                  min={0.1}
-                  max={100}
-                  step={0.1}
-                  className="w-full"
+          className="w-full"
+          items={[
+            {
+              key: 'text',
+              label: labels.text,
+              children: (
+                <TextWatermarkPanel
+                  textStyle={currentConfig.textStyle}
+                  scaleMode={currentConfig.scaleMode}
+                  adaptive={currentConfig.adaptive}
+                  labels={labels}
+                  workspace={workspace}
+                  onUpdateTextStyle={updateTextStyle}
+                  onSetScaleMode={setScaleMode}
+                  onUpdateAdaptive={updateAdaptive}
                 />
-                <div className="text-xs text-gray-500">
-                  {labels.ratioHelp}
-                </div>
-
-
-
-
-              </div>
-            )}
-
-
-
-            {/* 字体大小 */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label>{labels.fontSize}</Label>
-                <div className="flex items-center space-x-2">
-                  <Input aria-label={labels.fontSize}
-                    type="number"
-                    value={currentConfig.textStyle?.fontSize || 24}
-                    onChange={(e) => {
-                      const value = Math.max(8, Math.min(200, parseInt(e.target.value) || 24));
-                      handleFontSizeChange([value]);
-                    }}
-                    className="w-16 px-2 py-1 text-sm border rounded"
-                    min="8"
-                    max="200"
-                    disabled={currentConfig.scaleMode === 'percentage'}
-                  />
-                  <span className="text-sm text-gray-500">px</span>
-                </div>
-              </div>
-              <Slider aria-label={labels.fontSize}
-                value={[currentConfig.textStyle?.fontSize || 24]}
-                onValueChange={handleFontSizeChange}
-                min={8}
-                max={200}
-                step={1}
-                className="w-full"
-                disabled={currentConfig.scaleMode === 'percentage'}
-              />
-              {currentConfig.scaleMode === 'percentage' && (
-                <div className="text-xs text-gray-500">
-                  {labels.percentageFontHelp}
-                </div>
-              )}
-            </div>
-
-            {/* 颜色选择 */}
-            <div className="space-y-2">
-              <Label htmlFor="watermark-color">{labels.color}</Label>
-              <div className="flex items-center space-x-2">
-                <ColorPicker
-                  value={currentConfig.textStyle?.color || '#000000'}
-                  onChange={(_, hex) => handleColorChange(hex)}
-                  disabledAlpha
-                ><Button id="watermark-color" variant="outline" size="icon" title={labels.color} aria-label={labels.color}>
-                  <span className="color-swatch" style={{ backgroundColor: currentConfig.textStyle?.color || '#000000' }} />
-                </Button></ColorPicker>
-                <Input aria-label={labels.color}
-                  type="text"
-                  value={currentConfig.textStyle?.color || '#000000'}
-                  onChange={(e) => handleColorChange(e.target.value)}
-                  className="flex-1"
-                  placeholder="#000000"
+              ),
+            },
+            {
+              key: 'image',
+              label: labels.image,
+              children: (
+                <ImageWatermarkPanel
+                  imageStyle={currentConfig.imageStyle}
+                  labels={labels}
+                  onSetWatermarkType={setWatermarkType}
+                  onUpdateImageStyle={updateImageStyle}
+                  onError={setControlError}
                 />
-              </div>
-            </div>
-
-            {/* 透明度 */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label>{labels.opacity}</Label>
-                <div className="flex items-center space-x-2">
-                  <Input aria-label={labels.opacity}
-                    type="number"
-                    value={Math.round((currentConfig.textStyle?.opacity || 0.5) * 100)}
-                    onChange={(e) => {
-                      const value = Math.max(0, Math.min(100, parseInt(e.target.value) || 50));
-                      handleOpacityChange([value]);
-                    }}
-                    className="w-16 px-2 py-1 text-sm border rounded"
-                    min="0"
-                    max="100"
-                  />
-                  <span className="text-sm text-gray-500">%</span>
-                </div>
-              </div>
-              <Slider aria-label={labels.opacity}
-                value={[Math.round((currentConfig.textStyle?.opacity || 0.5) * 100)]}
-                onValueChange={handleOpacityChange}
-                min={0}
-                max={100}
-                step={1}
-                className="w-full"
-              />
-            </div>
-
-            {/* 常用设置优先显示，旋转和描边展开后保留完整控制。 */}
-            <Disclosure  title={<>{workspace.appearance}</>} className="tool-disclosure">
-
-              <div className="space-y-4">
-            {/* 旋转角度 */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label>{labels.rotation}</Label>
-                <div className="flex items-center space-x-2">
-                  <Input aria-label={labels.rotation}
-                    type="number"
-                    value={currentConfig.textStyle?.rotation || 0}
-                    onChange={(e) => {
-                      const value = Math.max(-180, Math.min(180, parseInt(e.target.value) || 0));
-                      updateTextStyle({ rotation: value });
-                    }}
-                    className="w-16 px-2 py-1 text-sm border rounded"
-                    min="-180"
-                    max="180"
-                  />
-                  <span className="text-sm text-gray-500">°</span>
-                </div>
-              </div>
-              <Slider aria-label={labels.rotation}
-                value={[currentConfig.textStyle?.rotation || 0]}
-                onValueChange={(value) => updateTextStyle({ rotation: value[0] })}
-                min={-180}
-                max={180}
-                step={1}
-                className="w-full"
-              />
-            </div>
-
-            {/* 描边效果 */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label>{labels.strokeWidth}</Label>
-                <div className="flex items-center space-x-2">
-                  <Input aria-label={labels.strokeWidth}
-                    type="number"
-                    value={Math.round(((currentConfig.textStyle?.stroke?.widthRatio || 0) * 100) * 10) / 10}
-                    onChange={(e) => {
-                      const pct = Math.max(0, Math.min(20, parseFloat(e.target.value) || 0));
-                      updateTextStyle({
-                        stroke: {
-                          ...currentConfig.textStyle?.stroke,
-                          color: currentConfig.textStyle?.stroke?.color || '#ffffff',
-                          width: currentConfig.textStyle?.stroke?.width || 2,
-                          widthRatio: pct / 100
-                        }
-                      });
-                    }}
-                    className="w-16 px-2 py-1 text-sm border rounded"
-                    min="0"
-                    max="20"
-                  />
-                  <span className="text-sm text-gray-500">%</span>
-                </div>
-              </div>
-              <Slider aria-label={labels.strokeWidth}
-                value={[Math.round(((currentConfig.textStyle?.stroke?.widthRatio || 0) * 100))]}
-                onValueChange={(value) => updateTextStyle({
-                  stroke: {
-                    ...currentConfig.textStyle?.stroke,
-                    color: currentConfig.textStyle?.stroke?.color || '#ffffff',
-                    width: currentConfig.textStyle?.stroke?.width || 2,
-                    widthRatio: value[0] / 100
-                  }
-                })}
-                min={0}
-                max={20}
-                step={1}
-                className="w-full"
-              />
-            </div>
-
-            {currentConfig.textStyle?.stroke?.width && currentConfig.textStyle.stroke.width > 0 && (
-              <div className="space-y-2">
-                <Label htmlFor="stroke-color">{labels.strokeColor}</Label>
-                <div className="flex items-center space-x-2">
-                  <ColorPicker
-                    value={currentConfig.textStyle?.stroke?.color || '#ffffff'}
-                    onChange={(_, hex) => updateTextStyle({
-                      stroke: {
-                        ...currentConfig.textStyle?.stroke,
-                        width: currentConfig.textStyle?.stroke?.width || 1,
-                        color: hex
-                      }
-                    })}
-                    disabledAlpha
-                  ><Button id="stroke-color" variant="outline" size="icon" title={labels.strokeColor} aria-label={labels.strokeColor}>
-                    <span className="color-swatch" style={{ backgroundColor: currentConfig.textStyle?.stroke?.color || '#ffffff' }} />
-                  </Button></ColorPicker>
-                  <Input aria-label={labels.strokeColor}
-                    type="text"
-                    value={currentConfig.textStyle?.stroke?.color || '#ffffff'}
-                    onChange={(e) => updateTextStyle({
-                      stroke: {
-                        ...currentConfig.textStyle?.stroke,
-                        width: currentConfig.textStyle?.stroke?.width || 1,
-                        color: e.target.value
-                      }
-                    })}
-                    className="flex-1"
-                    placeholder="#ffffff"
-                  />
-                </div>
-              </div>
-            )}
-              </div>
-            </Disclosure>
-          </div> },
-{ key: "image", label: labels.image, children: <div className="space-y-4">
-            {/* 图片上传 */}
-            <div className="space-y-2">
-              <Label>{labels.watermarkImage}</Label>
-              {!watermarkImageUrl ? (
-                <div className="space-y-2">
-                  <LocalUpload accept="image/*" inputId="watermark-image-upload" multiple={false}
-                    disabled={isUploadingWatermark} onFiles={handleWatermarkImageUpload}>
-                    <Plus className="mx-auto mb-2 size-5 text-muted-foreground" />
-                    {isUploadingWatermark ? labels.uploading : labels.chooseImage}
-                  </LocalUpload>
-                  <p className="text-xs text-muted-foreground">
-                    {labels.supportWatermarkImage}
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {/* 图片预览 */}
-                  <div className="relative border rounded-lg p-2 bg-gray-50">
-                    <img
-                      src={watermarkImageUrl}
-                      alt={labels.imagePreviewAlt}
-                      className="w-full h-20 object-contain rounded"
-                    />
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      className="absolute top-1 right-1"
-                      onClick={handleRemoveWatermarkImage}
-                      title={labels.removeImage} aria-label={labels.removeImage}
-                    >
-                      <X className="size-4" />
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {watermarkImage?.name} ({Math.round((watermarkImage?.size || 0) / 1024)}KB)
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* 图片水印参数控制 */}
-            {watermarkImageUrl && currentConfig.imageStyle && (
-              <>
-                {/* {{ Shrimp-X: Modify - 改为比例缩放控制. Approval: Cunzhi(ID:timestamp). }} */}
-                {/* 缩放比例控制 */}
-                <div className="space-y-2">
-                  <Label>{labels.imageScale} ({Math.round(currentConfig.imageStyle.scale * 100)}%)</Label>
-                  <Slider aria-label={labels.imageScale}
-                    value={[currentConfig.imageStyle.scale * 100]}
-                    onValueChange={([scale]) => updateImageStyle({ scale: scale / 100 })}
-                    min={10}
-                    max={300}
-                    step={5}
-                    className="w-full"
-                  />
-                  <div className="text-xs text-muted-foreground">
-                    {labels.originalSize}: {currentConfig.imageStyle.width} × {currentConfig.imageStyle.height}
-                  </div>
-                </div>
-
-                {/* 透明度控制 */}
-                <div className="space-y-2">
-                  <Label>{labels.opacity} ({Math.round(currentConfig.imageStyle.opacity * 100)}%)</Label>
-                  <Slider aria-label={labels.opacity}
-                    value={[currentConfig.imageStyle.opacity * 100]}
-                    onValueChange={([opacity]) => updateImageStyle({ opacity: opacity / 100 })}
-                    min={10}
-                    max={100}
-                    step={1}
-                    className="w-full"
-                  />
-                </div>
-
-                {/* 旋转角度控制 */}
-                <div className="space-y-2">
-                  <Label>{labels.rotation} ({currentConfig.imageStyle.rotation}°)</Label>
-                  <Slider aria-label={labels.rotation}
-                    value={[currentConfig.imageStyle.rotation]}
-                    onValueChange={([rotation]) => updateImageStyle({ rotation })}
-                    min={-180}
-                    max={180}
-                    step={1}
-                    className="w-full"
-                  />
-                </div>
-
-                {/* 重置按钮 */}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="w-full"
-                  onClick={() => updateImageStyle({
-                    scale: 1.0,
-                    opacity: 0.8,
-                    rotation: 0
-                  })}
-                >
-                  {labels.resetParams}
-                </Button>
-              </>
-            )}
-          </div> },
-{ key: "fullscreen", label: labels.fullscreen, children: <div className="space-y-4">
-            {/* 水印模式选择 */}
-            <div className="space-y-2">
-              <Label>{labels.mode}</Label>
-              <Select aria-label={labels.mode} value={currentConfig.fullscreenStyle?.mode || 'text'}
-                onChange={(value: 'text' | 'image') => updateFullscreenStyle({ mode: value })}  options={[{ value: "text", label: labels.fullscreenModeText }, { value: "image", label: labels.fullscreenModeImage }]} />
-            </div>
-
-            {/* 文字模式控制 */}
-            {currentConfig.fullscreenStyle?.mode === 'text' && (
-              <>
-                {/* 水印内容 */}
-                <div className="space-y-2">
-                  <Label>{labels.watermarkContent}</Label>
-                  <Input aria-label={labels.watermarkContent}
-                    value={currentConfig.fullscreenStyle?.content || ''}
-                    onChange={(e) => updateFullscreenStyle({ content: e.target.value })}
-                    placeholder={labels.watermarkTextPlaceholder}
-                  />
-                </div>
-
-                {/* 字体设置 */}
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label>{labels.font}</Label>
-                    <Select aria-label={labels.font} value={currentConfig.fullscreenStyle?.fontFamily || 'Arial'}
-                      onChange={(value) => updateFullscreenStyle({ fontFamily: value })}  options={[{ value: "Arial", label: "Arial" }, { value: "Helvetica", label: "Helvetica" }, { value: "Times New Roman", label: "Times New Roman" }, { value: "Georgia", label: "Georgia" }, { value: "Verdana", label: "Verdana" }]} />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label>{labels.fontSize}</Label>
-                    <div className="flex items-center space-x-2">
-                      <Slider aria-label={labels.fontSize}
-                        value={[currentConfig.fullscreenStyle?.fontSize || 48]}
-                        onValueChange={([value]) => updateFullscreenStyle({ fontSize: value })}
-                        min={12}
-                        max={200}
-                        step={1}
-                        className="flex-1"
-                      />
-                      <Input aria-label={labels.fontSize}
-                        type="number"
-                        value={currentConfig.fullscreenStyle?.fontSize || 48}
-                        onChange={(e) => {
-                          const value = Math.max(12, Math.min(200, parseInt(e.target.value) || 48));
-                          updateFullscreenStyle({ fontSize: value });
-                        }}
-                        className="w-20"
-                        min={12}
-                        max={200}
-                      />
-                      <span className="text-sm text-gray-500">px</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 颜色 */}
-                <div className="space-y-2">
-                  <Label>{labels.color}</Label>
-                  <ColorPicker
-                    value={currentConfig.fullscreenStyle?.color || '#000000'}
-                    onChange={(_, hex) => updateFullscreenStyle({ color: hex })}
-                    disabledAlpha
-                  ><Button variant="outline" className="w-full" aria-label={labels.color}>
-                    <span className="color-swatch" style={{ backgroundColor: currentConfig.fullscreenStyle?.color || '#000000' }} />
-                    {currentConfig.fullscreenStyle?.color || '#000000'}
-                  </Button></ColorPicker>
-                </div>
-              </>
-            )}
-
-            {/* 图片模式控制 */}
-            {currentConfig.fullscreenStyle?.mode === 'image' && (
-              <>
-                {/* 图片上传 */}
-                <div className="space-y-2">
-                  <Label>{labels.uploadFullscreenImage}</Label>
-                  <LocalUpload accept="image/*" inputId="fullscreen-image-upload" multiple={false}
-                    disabled={isUploadingFullscreenImage} onFiles={handleFullscreenImageUpload}>
-                    <Plus className="mx-auto mb-2 size-5 text-muted-foreground" />
-                    <p className="text-sm">{isUploadingFullscreenImage ? labels.uploading : currentConfig.fullscreenStyle?.imageUrl ? labels.replaceImage : labels.dragImage}</p>
-                    <p className="mt-2 text-xs text-muted-foreground">{labels.supportFullscreenImage}</p>
-                  </LocalUpload>
-
-                  {/* 图片预览 */}
-                  {currentConfig.fullscreenStyle?.imageUrl && (
-                    <div className="mt-2 space-y-2">
-                      <img
-                        src={currentConfig.fullscreenStyle.imageUrl}
-                        alt={labels.imagePreviewAlt}
-                        className="max-w-full h-20 object-contain border rounded"
-                      />
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => updateFullscreenStyle({
-                          imageUrl: '',
-                          imageScale: 1.0,
-                          imageOriginalWidth: 100,
-                          imageOriginalHeight: 100
-                        })}
-                        className="w-full"
-                      >
-                        {labels.removeImage}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-
-                {/* 图片缩放 */}
-                <div className="space-y-2">
-                  <Label>{labels.imageScale}</Label>
-                  <div className="flex items-center space-x-2">
-                    <Slider aria-label={labels.imageScale}
-                      value={[currentConfig.fullscreenStyle?.imageScale || 1.0]}
-                      onValueChange={([value]) => updateFullscreenStyle({ imageScale: value })}
-                      min={0.01}
-                      max={3.0}
-                      step={0.01}
-                      className="flex-1"
-                    />
-                    <Input aria-label={labels.imageScale}
-                      type="number"
-                      value={((currentConfig.fullscreenStyle?.imageScale || 1.0) * 100).toFixed(1)}
-                      onChange={(e) => {
-                        const percentage = parseFloat(e.target.value) || 100;
-                        const scale = Math.max(1, Math.min(300, percentage)) / 100;
-                        updateFullscreenStyle({ imageScale: scale });
-                      }}
-                      className="w-20"
-                      min={1}
-                      max={300}
-                      step={0.1}
-                    />
-                    <span className="text-sm text-gray-500">%</span>
-                  </div>
-                  {/* 显示实际尺寸信息 */}
-                  {currentConfig.fullscreenStyle?.imageOriginalWidth && (
-                    <div className="text-xs text-gray-400">
-                      {labels.originalSize}: {currentConfig.fullscreenStyle.imageOriginalWidth} × {currentConfig.fullscreenStyle.imageOriginalHeight}px
-                      <br />
-                      {labels.currentSize}: {Math.round((currentConfig.fullscreenStyle.imageOriginalWidth || 100) * (currentConfig.fullscreenStyle.imageScale || 1.0))} × {Math.round((currentConfig.fullscreenStyle.imageOriginalHeight || 100) * (currentConfig.fullscreenStyle.imageScale || 1.0))}px
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-
-            {/* 通用控制 - 透明度 */}
-            <div className="space-y-2">
-              <Label>{labels.opacity}</Label>
-              <div className="flex items-center space-x-2">
-                <Slider aria-label={labels.opacity}
-                  value={[currentConfig.fullscreenStyle?.opacity || 0.1]}
-                  onValueChange={([value]) => updateFullscreenStyle({ opacity: value })}
-                  min={0.01}
-                  max={1.0}
-                  step={0.01}
-                  className="flex-1"
+              ),
+            },
+            {
+              key: 'fullscreen',
+              label: labels.fullscreen,
+              children: (
+                <FullscreenWatermarkPanel
+                  fullscreenStyle={currentConfig.fullscreenStyle}
+                  labels={labels}
+                  onUpdateFullscreenStyle={updateFullscreenStyle}
+                  onError={setControlError}
                 />
-                <Input aria-label={labels.opacity}
-                  type="number"
-                  value={Math.round((currentConfig.fullscreenStyle?.opacity || 0.1) * 100)}
-                  onChange={(e) => {
-                    const percentage = parseInt(e.target.value) || 10;
-                    const opacity = Math.max(1, Math.min(100, percentage)) / 100;
-                    updateFullscreenStyle({ opacity });
-                  }}
-                  className="w-20"
-                  min={1}
-                  max={100}
-                />
-                <span className="text-sm text-gray-500">%</span>
-              </div>
-            </div>
+              ),
+            },
+          ]}
+        />
 
-            {/* 旋转角度 */}
-            <div className="space-y-2">
-              <Label>{labels.rotation}</Label>
-              <div className="flex items-center space-x-2">
-                <Slider aria-label={labels.rotation}
-                  value={[currentConfig.fullscreenStyle?.rotation || -45]}
-                  onValueChange={([value]) => updateFullscreenStyle({ rotation: value })}
-                  min={-180}
-                  max={180}
-                  step={1}
-                  className="flex-1"
-                />
-                <Input aria-label={labels.rotation}
-                  type="number"
-                  value={currentConfig.fullscreenStyle?.rotation || -45}
-                  onChange={(e) => {
-                    const angle = Math.max(-180, Math.min(180, parseInt(e.target.value) || -45));
-                    updateFullscreenStyle({ rotation: angle });
-                  }}
-                  className="w-20"
-                  min={-180}
-                  max={180}
-                />
-                <span className="text-sm text-gray-500">°</span>
-              </div>
-            </div>
-
-            {/* 平铺设置 */}
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <Label>{labels.tileSpacing}</Label>
-                <div className="flex items-center space-x-2">
-                  <Slider aria-label={labels.tileSpacing}
-                    value={[currentConfig.fullscreenStyle?.tileSpacing || 200]}
-                    onValueChange={([value]) => updateFullscreenStyle({ tileSpacing: value })}
-                    min={1}
-                    max={500}
-                    step={1}
-                    className="flex-1"
-                  />
-                  <Input aria-label={labels.tileSpacing}
-                    type="number"
-                    value={currentConfig.fullscreenStyle?.tileSpacing || 200}
-                    onChange={(e) => {
-                      const spacing = Math.max(1, Math.min(500, parseInt(e.target.value) || 200));
-                      updateFullscreenStyle({ tileSpacing: spacing });
-                    }}
-                    className="w-20"
-                    min={1}
-                    max={500}
-                  />
-                  <span className="text-sm text-gray-500">px</span>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label>{labels.tileDensity}</Label>
-                <div className="flex items-center space-x-2">
-                  <Slider aria-label={labels.tileDensity}
-                    value={[currentConfig.fullscreenStyle?.tileDensity || 0.5]}
-                    onValueChange={([value]) => updateFullscreenStyle({ tileDensity: value })}
-                    min={0.1}
-                    max={2.0}
-                    step={0.1}
-                    className="flex-1"
-                  />
-                  <Input aria-label={labels.tileDensity}
-                    type="number"
-                    value={(currentConfig.fullscreenStyle?.tileDensity || 0.5).toFixed(1)}
-                    onChange={(e) => {
-                      const density = Math.max(0.1, Math.min(2.0, parseFloat(e.target.value) || 0.5));
-                      updateFullscreenStyle({ tileDensity: density });
-                    }}
-                    className="w-20"
-                    min={0.1}
-                    max={2.0}
-                    step={0.1}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* 对角线模式 */}
-            <div className="flex items-center space-x-2">
-              <Checkbox
-
-                id="diagonalMode"
-                checked={currentConfig.fullscreenStyle?.diagonalMode || false}
-                onChange={(e) => updateFullscreenStyle({ diagonalMode: e.target.checked })}
-                className="rounded"
-              />
-              <Label htmlFor="diagonalMode">{labels.diagonalMode}</Label>
-            </div>
-          </div> }]} />
-
-
-
-        {/* 位置控制 - 全屏水印不需要位置选择 */}
         {currentConfig.type !== 'fullscreen' && (
-          <div className="space-y-2">
-            <Label>{labels.position}</Label>
-            <div className="tool-position-grid">
-              {positionGrid.map((position, index) => {
-                const Icon = positionIcons[index];
-                return (
-                <Button
-                  key={position}
-                  variant={currentConfig.position.position === position ? "default" : "outline"}
-                  size="sm"
-                  className="aspect-square p-0"
-                  onClick={() => handlePositionSelect(position)}
-                  title={positionLabels[position]}
-                  aria-label={positionLabels[position]}
-                  aria-pressed={currentConfig.position.position === position}
-                >
-                  <Icon className="size-4" />
-                </Button>
-              );})}
-            </div>
-          </div>
+          <PositionControlPanel
+            positionConfig={currentConfig.position}
+            labels={labels}
+            onSelectPosition={setPosition}
+            onUpdatePosition={updatePosition}
+          />
         )}
 
-        {/* 位置微调 - 全屏水印不需要位置微调 */}
-        {currentConfig.type !== 'fullscreen' && (
-          <Disclosure  title={<>{labels.fineTune}</>} className="tool-disclosure">
-
-            <div className="space-y-3">
-            <div className="text-xs text-gray-500 mb-2">
-              {labels.fineTuneHelp}
-            </div>
-
-            {/* X轴偏移 */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-sm text-muted-foreground">{labels.horizontalOffset}</Label>
-                <div className="flex items-center space-x-2">
-                  <Input aria-label={labels.horizontalOffset}
-                    type="number"
-                    value={((currentConfig.position.offsetX || 0) / 10).toFixed(1)}
-                    onChange={(e) => {
-                      const percentValue = Math.max(-50, Math.min(50, parseFloat(e.target.value) || 0));
-                      const pixelValue = percentValue * 10; // 转换为内部像素值存储
-                      updatePosition({ offsetX: pixelValue });
-                    }}
-                    className="w-16 px-2 py-1 text-sm border rounded"
-                    min="-50"
-                    max="50"
-                    step="0.1"
-                  />
-                  <span className="text-sm text-gray-500">%</span>
-                </div>
-              </div>
-              <Slider aria-label={labels.horizontalOffset}
-                value={[(currentConfig.position.offsetX || 0) / 10]}
-                onValueChange={(value) => updatePosition({ offsetX: value[0] * 10 })}
-                min={-50}
-                max={50}
-                step={0.1}
-                className="w-full"
-              />
-            </div>
-
-            {/* Y轴偏移 */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-sm text-muted-foreground">{labels.verticalOffset}</Label>
-                <div className="flex items-center space-x-2">
-                  <Input aria-label={labels.verticalOffset}
-                    type="number"
-                    value={((currentConfig.position.offsetY || 0) / 10).toFixed(1)}
-                    onChange={(e) => {
-                      const percentValue = Math.max(-50, Math.min(50, parseFloat(e.target.value) || 0));
-                      const pixelValue = percentValue * 10; // 转换为内部像素值存储
-                      updatePosition({ offsetY: pixelValue });
-                    }}
-                    className="w-16 px-2 py-1 text-sm border rounded"
-                    min="-50"
-                    max="50"
-                    step="0.1"
-                  />
-                  <span className="text-sm text-gray-500">%</span>
-                </div>
-              </div>
-              <Slider aria-label={labels.verticalOffset}
-                value={[(currentConfig.position.offsetY || 0) / 10]}
-                onValueChange={(value) => updatePosition({ offsetY: value[0] * 10 })}
-                min={-50}
-                max={50}
-                step={0.1}
-                className="w-full"
-              />
-            </div>
-
-            {/* 重置偏移量按钮 */}
-            <Button
-              variant="outline"
-              size="sm"
-              className="w-full"
-              onClick={() => updatePosition({ offsetX: 0, offsetY: 0 })}
-            >
-              {labels.resetOffset}
-            </Button>
-            </div>
-          </Disclosure>
-        )}
-
-        {/* 处理按钮 */}
-        <Disclosure  title={<>{workspace.exportSettings}</>} className="tool-disclosure">
-
+        <Disclosure title={<>{workspace.exportSettings}</>} className="tool-disclosure">
           <div className="space-y-3">
-          {/* {{ Shrimp-X: Add - 文件命名规则设置. Approval: Cunzhi(ID:timestamp). }} */}
-          {/* 文件命名设置 */}
-          <div className="space-y-2">
-            <Label>{labels.filenameRule}</Label>
-            <Input aria-label={labels.filenameRule}
-              type="text"
-              placeholder="watermarked-{name}"
-              value={fileNameTemplate}
-              onChange={(e) => setFileNameTemplate(e.target.value)}
-              className={!isValidTemplate(fileNameTemplate) ? 'border-red-500' : ''}
-            />
-            <div className="text-xs text-muted-foreground space-y-1">
-              <div>{labels.preview}: <span className="font-mono bg-gray-100 px-1 rounded">{generatePreviewFileName(fileNameTemplate, 'example')}.jpg</span></div>
-              <div>{labels.variables}: <code className="bg-gray-100 px-1 rounded">{'{name}'}</code> {labels.originalName} | <code className="bg-gray-100 px-1 rounded">{'{index}'}</code> {labels.index} | <code className="bg-gray-100 px-1 rounded">{'{index:03}'}</code> {labels.paddedIndex} | <code className="bg-gray-100 px-1 rounded">{'{date}'}</code> {labels.date}</div>
+            <div className="space-y-2">
+              <Label>{labels.filenameRule}</Label>
+              <Input
+                aria-label={labels.filenameRule}
+                type="text"
+                placeholder="watermarked-{name}"
+                value={fileNameTemplate}
+                onChange={(e) => setFileNameTemplate(e.target.value)}
+                className={!isValidTemplate(fileNameTemplate) ? 'border-red-500' : ''}
+              />
+              <div className="text-xs text-muted-foreground space-y-1">
+                <div>
+                  {labels.preview}:{' '}
+                  <span className="font-mono bg-gray-100 px-1 rounded">
+                    {generatePreviewFileName(fileNameTemplate, 'example')}.jpg
+                  </span>
+                </div>
+                <div>
+                  {labels.variables}: <code className="bg-gray-100 px-1 rounded">{'{name}'}</code> {labels.originalName} |{' '}
+                  <code className="bg-gray-100 px-1 rounded">{'{index}'}</code> {labels.index} |{' '}
+                  <code className="bg-gray-100 px-1 rounded">{'{index:03}'}</code> {labels.paddedIndex} |{' '}
+                  <code className="bg-gray-100 px-1 rounded">{'{date}'}</code> {labels.date}
+                </div>
+              </div>
             </div>
-          </div>
 
-          {/* 水印模式信息 */}
-          {hasImages() && (
-            <div className="text-xs text-muted-foreground">
-              <div className="font-medium mb-1">{labels.batchMode}</div>
-              <div>
-                {currentConfig.scaleMode === 'percentage' && labels.batchPercentage}
-                {currentConfig.scaleMode === 'fixed' && labels.batchFixed}
+            {imageCount > 0 && (
+              <div className="text-xs text-muted-foreground">
+                <div className="font-medium mb-1">{labels.batchMode}</div>
+                <div>
+                  {currentConfig.scaleMode === 'percentage' && labels.batchPercentage}
+                  {currentConfig.scaleMode === 'fixed' && labels.batchFixed}
+                </div>
+                <div className="text-xs mt-1">
+                  {labels.willProcess(imageCount, currentConfig.scaleMode)}
+                </div>
               </div>
-              <div className="text-xs mt-1">
-                {labels.willProcess(getImageCount(), currentConfig.scaleMode)}
-              </div>
-            </div>
-          )}
+            )}
           </div>
         </Disclosure>
       </div>
+
       <div className="tool-action-bar space-y-2">
-          {/* 批量处理状态 */}
-          {isProcessing && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-sm">
-                <span>{labels.progress}</span>
-                <span>{Math.round(processingProgress)}%</span>
-              </div>
-              <Progress value={processingProgress} className="w-full" />
-              {currentProcessingImage && (
-                <p className="text-xs text-muted-foreground truncate">
-                  {labels.processing}: {currentProcessingImage}
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* 错误信息 */}
-          {processingError && (
-            <AntAlert type="error" title={processingError} showIcon />
-          )}
-
-          {/* 处理结果 */}
-          {processingResults.length > 0 && !isProcessing && (
-            <div className="text-sm space-y-1">
-              <div className="flex items-center justify-between">
-                <span>{labels.completed}</span>
-                <span className="text-primary">
-                  {processingResults.filter(r => r.success).length}/{processingResults.length}
-                </span>
-              </div>
-              {processingResults.some(r => !r.success) && (
-                <p className="text-xs text-destructive">
-                  {labels.failedCount(processingResults.filter(r => !r.success).length)}
-                </p>
-              )}
-            </div>
-          )}
-
-
-
-          {/* 操作按钮 */}
+        {isProcessing && (
           <div className="space-y-2">
-            {!isProcessing ? (
-              <Button
-                className="w-full"
-                disabled={!currentConfig.enabled || !hasImages()}
-                onClick={handleStartProcessing}
-              >
-                <Play className="h-4 w-4 mr-2" />
-                {labels.startProcessing(getImageCount())}
-              </Button>
-            ) : (
-              <Button
-                variant="destructive"
-                className="w-full"
-                onClick={handleStopProcessing}
-              >
-                <Square className="h-4 w-4 mr-2" />
-                {labels.stopProcessing}
-              </Button>
+            <div className="flex items-center justify-between text-sm">
+              <span>{labels.progress}</span>
+              <span>{Math.round(processingProgress)}%</span>
+            </div>
+            <Progress value={processingProgress} className="w-full" />
+            {currentProcessingImage && (
+              <p className="text-xs text-muted-foreground truncate">
+                {labels.processing}: {currentProcessingImage}
+              </p>
             )}
-
           </div>
+        )}
+
+        {processingError && (
+          <AntAlert type="error" title={processingError} showIcon />
+        )}
+
+        {processingResults.length > 0 && !isProcessing && (
+          <div className="text-sm space-y-1">
+            <div className="flex items-center justify-between">
+              <span>{labels.completed}</span>
+              <span className="text-primary">
+                {processingResults.filter((r) => r.success).length}/{processingResults.length}
+              </span>
+            </div>
+            {processingResults.some((r) => !r.success) && (
+              <p className="text-xs text-destructive">
+                {labels.failedCount(processingResults.filter((r) => !r.success).length)}
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="space-y-2">
+          {!isProcessing ? (
+            <Button
+              className="w-full"
+              disabled={!currentConfig.enabled || imageCount === 0}
+              onClick={handleStartProcessing}
+            >
+              <Play className="h-4 w-4 mr-2" />
+              {labels.startProcessing(imageCount)}
+            </Button>
+          ) : (
+            <Button
+              variant="destructive"
+              className="w-full"
+              onClick={handleStopProcessing}
+            >
+              <Square className="h-4 w-4 mr-2" />
+              {labels.stopProcessing}
+            </Button>
+          )}
+        </div>
         <small>{workspace.originalSafe}</small>
       </div>
     </section>

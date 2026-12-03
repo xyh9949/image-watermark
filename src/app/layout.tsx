@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import { GITHUB_URL, OG_IMAGE_URL, SITE_NAME, SITE_URL } from './lib/site';
+import { OG_IMAGE_URL, SITE_NAME, SITE_URL } from './lib/site';
 import { SiteChrome } from '@/components/SiteChrome';
 import { AntdRegistry } from '@ant-design/nextjs-registry';
 import { AntdProvider } from '@/components/AntdProvider';
@@ -40,12 +40,6 @@ export const metadata: Metadata = {
     creator: "@imageWatermark",
     site: "@imageWatermark",
   },
-  // 其他meta标签
-  other: {
-    "twitter:card": "summary_large_image",
-    "twitter:site": "@imageWatermark",
-    "twitter:creator": "@imageWatermark",
-  },
   // Canonical URL
   alternates: {
     canonical: SITE_URL,
@@ -72,38 +66,6 @@ export default function RootLayout({
   return (
     <html lang="zh-CN">
       <body className="font-sans antialiased bg-background text-foreground overflow-x-hidden">
-        {/* 服务端渲染的结构化数据 */}
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify({
-              "@context": "https://schema.org",
-              "@type": "SoftwareApplication",
-              "name": SITE_NAME,
-              "description": "免费的浏览器端批量图片水印工具，支持文字水印、图片水印和全屏平铺水印。图片在本地浏览器处理，不上传服务器。",
-              "applicationCategory": "MultimediaApplication",
-              "operatingSystem": "Web Browser",
-              "url": SITE_URL,
-              "sameAs": GITHUB_URL,
-              "offers": {
-                "@type": "Offer",
-                "price": "0",
-                "priceCurrency": "CNY",
-                "availability": "https://schema.org/InStock"
-              },
-              "featureList": [
-                "批量图片水印添加",
-                "文字水印自定义",
-                "图片水印上传",
-                "透明度调节",
-                "位置精确控制",
-                "多格式支持",
-                "免费使用",
-                "无需注册"
-              ]
-            })
-          }}
-        />
         {/* 兼容性：为不支持的环境提供 crypto.randomUUID polyfill（优先使用 Web Crypto） */}
         <script
           dangerouslySetInnerHTML={{

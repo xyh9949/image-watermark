@@ -7,7 +7,9 @@ import { validateFiles } from '@/app/lib/utils/fileValidation';
 
 // 左栏和中间拖放共用校验及消息状态，防止入口不同导致漏校验或重复添加。
 export function useImageUpload(locale: Locale, { maxFiles = Infinity, disabled = false } = {}) {
-  const { isUploading, addImages, getImageCount } = useImageStore();
+  const isUploading = useImageStore((s) => s.isUploading);
+  const addImages = useImageStore((s) => s.addImages);
+  const getImageCount = useImageStore((s) => s.getImageCount);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [validationWarnings, setValidationWarnings] = useState<string[]>([]);
   const labels = getCopy(locale).upload;

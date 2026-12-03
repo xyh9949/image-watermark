@@ -1,4 +1,7 @@
 // 文件验证工具函数
+import { formatFileSize } from './fileHelpers';
+
+export { formatFileSize };
 
 // 支持的图片格式
 export const SUPPORTED_IMAGE_TYPES = [
@@ -164,15 +167,23 @@ export async function validateFile(file: File): Promise<ValidationResult> {
 }
 
 /**
- * 批量验证文件
+ * 有限并发批量验证文件，避免大批量上传串行解码阻塞
  */
 export async function validateFiles(files: File[]): Promise<Record<string, ValidationResult>> {
   const results: Record<string, ValidationResult> = {};
-  
-  for (const file of files) {
-    results[file.name] = await validateFile(file);
-  }
-  
+  const concurrency = Math.min(4, files.length);
+  let nextIndex = 0;
+
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (nextIndex < files.length) {
+        const file = files[nextIndex];
+        nextIndex += 1;
+        results[file.name] = await validateFile(file);
+      }
+    })
+  );
+
   return results;
 }
 
@@ -182,19 +193,6 @@ export async function validateFiles(files: File[]): Promise<Record<string, Valid
 export function getFileExtension(filename: string): string {
   const lastDotIndex = filename.lastIndexOf('.');
   return lastDotIndex === -1 ? '' : filename.slice(lastDotIndex);
-}
-
-/**
- * 格式化文件大小
- */
-export function formatFileSize(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
 }
 
 /**

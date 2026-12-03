@@ -15,12 +15,6 @@ const nextConfig: NextConfig = {
   },
 
   images: {
-    remotePatterns: [
-      {
-        protocol: "http",
-        hostname: "localhost",
-      },
-    ],
     formats: ["image/webp", "image/avif"],
     deviceSizes: [640, 750, 828, 1080, 1200, 1920, 2048, 3840],
     imageSizes: [16, 32, 48, 64, 96, 128, 256, 384],
@@ -30,7 +24,7 @@ const nextConfig: NextConfig = {
   experimental: {
     // 曾复用旧的全局 CSS；生产构建重新编译，避免上传区域样式漏更新。
     turbopackFileSystemCacheForBuild: false,
-    optimizePackageImports: ["lucide-react"],
+    optimizePackageImports: ["lucide-react", "antd"],
   },
 
   compress: true,
@@ -47,6 +41,21 @@ const nextConfig: NextConfig = {
   },
 
   async headers() {
+    const contentSecurityPolicy = [
+      "default-src 'self'",
+      // 允许 Next.js 内联引导脚本及本地压缩/EXIF WASM 引擎编译执行
+      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob:",
+      "font-src 'self' data:",
+      "connect-src 'self' data: blob:",
+      "worker-src 'self' blob:",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join("; ");
+
     const securityHeaders = [
       {
         key: "X-Content-Type-Options",
@@ -63,6 +72,14 @@ const nextConfig: NextConfig = {
       {
         key: "Permissions-Policy",
         value: "camera=(), microphone=(), geolocation=()",
+      },
+      {
+        key: "Strict-Transport-Security",
+        value: "max-age=31536000; includeSubDomains",
+      },
+      {
+        key: "Content-Security-Policy",
+        value: contentSecurityPolicy,
       },
     ];
 

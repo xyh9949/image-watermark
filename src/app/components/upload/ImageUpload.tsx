@@ -35,37 +35,35 @@ export function ImageUpload({
   upload,
   locale = DEFAULT_LOCALE
 }: ImageUploadProps) {
-  const {
-    images,
-    selectedImageIds,
-    isUploading,
-    uploadProgress,
-    removeImage,
-    removeImages,
-    selectImage,
-    selectImages,
-    clearSelection,
-    setCurrentImage,
-    hasImages,
-    hasSelectedImages,
-    getImageCount
-  } = useImageStore();
+  const images = useImageStore((s) => s.images);
+  const selectedImageIds = useImageStore((s) => s.selectedImageIds);
+  const isUploading = useImageStore((s) => s.isUploading);
+  const uploadProgress = useImageStore((s) => s.uploadProgress);
+  const removeImage = useImageStore((s) => s.removeImage);
+  const removeImages = useImageStore((s) => s.removeImages);
+  const selectImage = useImageStore((s) => s.selectImage);
+  const selectImages = useImageStore((s) => s.selectImages);
+  const clearSelection = useImageStore((s) => s.clearSelection);
+  const setCurrentImage = useImageStore((s) => s.setCurrentImage);
+  const hasAnyImages = images.length > 0;
+  const hasSelected = selectedImageIds.length > 0;
+  const imageCount = images.length;
 
   const { handleFilesUpload, validationErrors, validationWarnings, clearMessages, disabled, maxFiles } = upload;
   const labels = getCopy(locale).upload;
 
   // 移除选中的图片
   const handleRemoveSelected = useCallback(() => {
-    if (hasSelectedImages()) {
+    if (selectedImageIds.length > 0) {
       removeImages(selectedImageIds);
       clearSelection();
     }
-  }, [hasSelectedImages, removeImages, selectedImageIds, clearSelection]);
+  }, [removeImages, selectedImageIds, clearSelection]);
 
   return (
     <div className={`flex flex-col h-full space-y-4 ${className}`}>
       {/* 上传区域 */}
-      <Card className={`flex-shrink-0 ${hasImages() ? 'p-4' : 'p-6'}`}>
+      <Card className={`flex-shrink-0 ${hasAnyImages ? 'p-4' : 'p-6'}`}>
         <div className="space-y-4">
           {/* 标题 */}
           <div className="flex items-center justify-between">
@@ -73,22 +71,21 @@ export function ImageUpload({
               <Upload className="h-5 w-5" />
               <h2 className="text-lg font-semibold">{labels.title}</h2>
             </div>
-            {hasImages() && (
+            {hasAnyImages && (
               <span className="text-sm text-muted-foreground">
-                {maxFiles === Infinity ? labels.count(getImageCount()) : labels.limitedCount(getImageCount(), maxFiles)}
+                {maxFiles === Infinity ? labels.count(imageCount) : labels.limitedCount(imageCount, maxFiles)}
               </span>
             )}
           </div>
 
-          {/* {{ Shrimp-X: Modify - 优化拖拽上传区域，支持紧凑模式. Approval: Cunzhi(ID:timestamp). }} */}
           {/* 拖拽上传区域 */}
-          <LocalUpload accept={SUPPORTED_IMAGE_TYPES.join(',')} compact={hasImages()} disabled={disabled || isUploading} onFiles={handleFilesUpload}>
+          <LocalUpload accept={SUPPORTED_IMAGE_TYPES.join(',')} compact={hasAnyImages} disabled={disabled || isUploading} onFiles={handleFilesUpload}>
 
 
-            <div className={hasImages() ? 'space-y-2' : 'space-y-4'}>
+            <div className={hasAnyImages ? 'space-y-2' : 'space-y-4'}>
               {isUploading ? (
                 <>
-                  <Upload className={`mx-auto text-primary animate-bounce ${hasImages() ? 'h-6 w-6' : 'h-12 w-12'}`} />
+                  <Upload className={`mx-auto text-primary animate-bounce ${hasAnyImages ? 'h-6 w-6' : 'h-12 w-12'}`} />
                   <div className="space-y-2">
                     <p className="text-sm text-muted-foreground">{labels.uploading}</p>
                     <Progress value={uploadProgress} className="w-full max-w-xs mx-auto" />
@@ -97,15 +94,15 @@ export function ImageUpload({
                 </>
               ) : (
                 <>
-                  <Upload className={`mx-auto text-muted-foreground ${hasImages() ? 'h-6 w-6' : 'h-12 w-12'}`} />
+                  <Upload className={`mx-auto text-muted-foreground ${hasAnyImages ? 'h-6 w-6' : 'h-12 w-12'}`} />
                   <div className="space-y-2">
-                    <p className={`text-muted-foreground ${hasImages() ? 'text-xs' : 'text-sm'}`}>
-                      {(hasImages()
+                    <p className={`text-muted-foreground ${hasAnyImages ? 'text-xs' : 'text-sm'}`}>
+                      {(hasAnyImages
                           ? labels.addMoreHint
                           : labels.emptyHint)
                       }
                     </p>
-                    {!hasImages() && (
+                    {!hasAnyImages && (
                       <p className="text-xs text-muted-foreground">
                         {labels.support} {formatFileSize(MAX_FILE_SIZE)}
                       </p>
@@ -113,9 +110,9 @@ export function ImageUpload({
                   </div>
 
                   <div className="flex items-center justify-center">
-                    <Button variant="outline" size={hasImages() ? 'sm' : 'default'} disabled={disabled}>
+                    <Button variant="outline" size={hasAnyImages ? 'sm' : 'default'} disabled={disabled}>
                       <Plus className="h-4 w-4 mr-2" />
-                      {hasImages() ? labels.addMore : labels.choose}
+                      {hasAnyImages ? labels.addMore : labels.choose}
                     </Button>
                   </div>
                 </>
@@ -173,17 +170,16 @@ export function ImageUpload({
         </div>
       )}
 
-      {/* {{ Shrimp-X: Modify - 优化图片列表布局，增加内置滚动条. Approval: Cunzhi(ID:timestamp). }} */}
       {/* 图片列表 - 带内置滚动条，避免页面整体滚动 */}
-      {hasImages() && (
+      {hasAnyImages && (
         <Card className="flex flex-col max-h-[60vh]">
           {/* 列表标题和操作 - 固定在顶部 */}
           <div className="flex-shrink-0 py-3 border-b">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-medium">
-                {labels.uploaded} ({getImageCount()})
+                {labels.uploaded} ({imageCount})
               </h3>
-              {hasSelectedImages() && (
+              {hasSelected && (
                 <Button
                   variant="ghost"
                   size="icon"

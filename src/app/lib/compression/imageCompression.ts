@@ -39,8 +39,8 @@ export function createImageCompressor(locale: Locale) {
     const outputs = { type: original.type, lastModified: original.lastModified };
     let originalEncoding = original;
     if (settings.removeMetadata) {
-      const { stripCompressionMetadata } = await import('@/app/lib/metadata/exifToolEngine');
-      const result = await stripCompressionMetadata(original);
+      const { stripCompressionMetadataAsync } = await import('@/app/lib/metadata/metadataWorkerClient');
+      const result = await stripCompressionMetadataAsync(original);
       // 清理失败时禁止将带有隐私信息的原件作为回退结果提供下载。
       if (!result.success || !result.file) throw new Error(copy.metadataFailed);
       originalEncoding = new File([result.file], original.name, outputs);
@@ -59,15 +59,22 @@ export function createImageCompressor(locale: Locale) {
     // PNG/APNG 直接优化容器并保留元数据；只有像素重新编码的格式需要写回。
     const reencodedPixels = original.type === 'image/jpeg' || original.type === 'image/webp';
     if (!settings.removeMetadata && reencodedPixels && candidate.size < originalEncoding.size) {
-      const { copyWritableMetadata } = await import('@/app/lib/metadata/exifToolEngine');
-      const metadata = await copyWritableMetadata(original, candidate, 'compressed').catch(() => null);
+      const {
+        readWritableMetadataEntriesAsync,
+        writeMetadataEntriesAsync,
+      } = await import('@/app/lib/metadata/metadataWorkerClient');
+      // 仅读取原图可写元数据一次，复用于基线与深度候选文件，避免重复执行 ExifTool 解析。
+      const writableEntries = await readWritableMetadataEntriesAsync(original).catch(() => null);
+      if (!writableEntries) return { file: originalEncoding, warning: copy.metadataFallback };
+
+      const metadata = await writeMetadataEntriesAsync(candidate, writableEntries, 'compressed').catch(() => null);
       if (!metadata?.success || !metadata.file) return { file: originalEncoding, warning: copy.metadataFallback };
       candidate = new File([metadata.file], original.name, outputs);
       if (metadata.failedTags.length) warning = copy.metadataPartial;
       if (result.deepBytes) {
         // 同时比较元数据写回后的文件，深度候选不能丢失基线已保留的字段。
         const deep = new File([result.deepBytes], original.name, outputs);
-        const restored = await copyWritableMetadata(original, deep, 'compressed').catch(() => null);
+        const restored = await writeMetadataEntriesAsync(deep, writableEntries, 'compressed').catch(() => null);
         const baselineFailures = new Set(metadata.failedTags.map(({ key }) => key));
         if (restored?.success && restored.file && restored.file.size < Math.min(candidate.size, originalEncoding.size) &&
             restored.failedTags.every(({ key }) => baselineFailures.has(key))) {

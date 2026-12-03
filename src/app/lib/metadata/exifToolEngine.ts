@@ -197,13 +197,17 @@ async function writeMetadataEntriesInternal(
   };
 }
 
+export async function readWritableMetadataEntries(sourceFile: File): Promise<ExifTags> {
+  const tags = await readMetadata(sourceFile);
+  return buildWritableMetadataEntries(tags);
+}
+
 export async function copyWritableMetadata(
   sourceFile: File,
   targetFile: File,
   outputSuffix = 'metadata'
 ): Promise<MetadataWriteResult> {
-  const tags = await readMetadata(sourceFile);
-  const entries = buildWritableMetadataEntries(tags);
+  const entries = await readWritableMetadataEntries(sourceFile);
   return writeMetadataEntries(targetFile, entries, outputSuffix);
 }
 
@@ -238,7 +242,10 @@ export function downloadModifiedFile(file: File) {
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
+  // 延迟释放 Object URL，避免部分浏览器或大文件下载未开始时被提前回收
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
 }
 
 export function buildDraftFromTags(tags: MetadataTag[]): MetadataEditDraft {

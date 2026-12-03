@@ -11,54 +11,54 @@ export interface ImageState {
   images: ImageInfo[];
   selectedImageIds: string[];
   currentImageId: string | null;
-  
+
   // 处理状态
   processingTasks: Record<string, ProcessingStatus>;
   batchTasks: BatchTask[];
-  
+
   // UI状态
   isUploading: boolean;
   uploadProgress: number;
   dragOver: boolean;
-  
+
   // 操作方法
   addImages: (files: File[]) => Promise<void>;
   removeImage: (imageId: string) => void;
   removeImages: (imageIds: string[]) => void;
   clearImages: () => void;
-  
+
   // 选择操作
   selectImage: (imageId: string) => void;
   selectImages: (imageIds: string[]) => void;
   selectAllImages: () => void;
   clearSelection: () => void;
   toggleImageSelection: (imageId: string) => void;
-  
+
   // 当前图片操作
   setCurrentImage: (imageId: string | null) => void;
   getCurrentImage: () => ImageInfo | null;
   getSelectedImages: () => ImageInfo[];
-  
+
   // 图片信息更新
   updateImageInfo: (imageId: string, updates: Partial<ImageInfo>) => void;
   updateImageStatus: (imageId: string, status: ImageInfo['status'], error?: string) => void;
   updateUploadProgress: (imageId: string, progress: number) => void;
-  
+
   // 处理状态管理
   addProcessingTask: (task: ProcessingStatus) => void;
   updateProcessingTask: (imageId: string, updates: Partial<ProcessingStatus>) => void;
   removeProcessingTask: (imageId: string) => void;
   getProcessingTask: (imageId: string) => ProcessingStatus | null;
-  
+
   // 批量任务管理
   createBatchTask: (name: string, imageIds: string[]) => string;
   updateBatchTask: (taskId: string, updates: Partial<BatchTask>) => void;
   removeBatchTask: (taskId: string) => void;
   getBatchTask: (taskId: string) => BatchTask | null;
-  
+
   // 拖拽状态
   setDragOver: (dragOver: boolean) => void;
-  
+
   // 工具方法
   getImageById: (imageId: string) => ImageInfo | null;
   getImagesByIds: (imageIds: string[]) => ImageInfo[];
@@ -68,39 +68,34 @@ export interface ImageState {
   hasSelectedImages: () => boolean;
 }
 
+const IMAGE_DECODE_CONCURRENCY = 4;
+
 // 创建图片ID
 const createImageId = () => safeUUID();
 
-// 创建图片信息
-const createImageInfo = (file: File): ImageInfo => ({
-  id: createImageId(),
-  file,
-  name: file.name,
-  size: file.size,
-  type: file.type,
-  width: 0,
-  height: 0,
-  url: '',
-  uploadProgress: 0,
-  status: 'uploading',
-});
-
-// 获取图片尺寸
-const getImageDimensions = (file: File): Promise<{ width: number; height: number }> => {
+// 创建图片信息并复用同一个 Object URL 测量尺寸，减少重复创建/释放开销
+const buildImageInfo = (file: File): Promise<ImageInfo> => {
   return new Promise((resolve) => {
-    const img = new Image();
     const url = URL.createObjectURL(file);
-    
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve({ width: img.width, height: img.height });
+    const img = new Image();
+
+    const finalize = (width: number, height: number) => {
+      resolve({
+        id: createImageId(),
+        file,
+        name: file.name,
+        size: file.size,
+        type: file.type,
+        width,
+        height,
+        url,
+        uploadProgress: 100,
+        status: 'uploaded',
+      });
     };
-    
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve({ width: 0, height: 0 });
-    };
-    
+
+    img.onload = () => finalize(img.width, img.height);
+    img.onerror = () => finalize(0, 0);
     img.src = url;
   });
 };
@@ -119,77 +114,96 @@ export const useImageStore = create<ImageState>()(
       uploadProgress: 0,
       dragOver: false,
 
-      // 添加图片
+      // 有限并发添加图片，避免大批量上传串行阻塞
       addImages: async (files) => {
-        set({ isUploading: true, uploadProgress: 0 });
-        
-        const newImages: ImageInfo[] = [];
-        
-        for (let i = 0; i < files.length; i++) {
-          const file = files[i];
-          const imageInfo = createImageInfo(file);
-          
-          // 获取图片尺寸
-          const dimensions = await getImageDimensions(file);
-          imageInfo.width = dimensions.width;
-          imageInfo.height = dimensions.height;
-          
-          // 创建预览URL
-          imageInfo.url = URL.createObjectURL(file);
-          imageInfo.status = 'uploaded';
-          imageInfo.uploadProgress = 100;
-          
-          newImages.push(imageInfo);
-          
-          // 更新进度
-          const progress = ((i + 1) / files.length) * 100;
-          set({ uploadProgress: progress });
-        }
-        
-        set((state) => ({
-          images: [...state.images, ...newImages],
-          isUploading: false,
-          uploadProgress: 100,
-        }));
-        
-        // 如果没有当前选中的图片，选中第一张
-        const state = get();
-        if (!state.currentImageId && newImages.length > 0) {
-          set({ currentImageId: newImages[0].id });
-        }
-      },
+        if (files.length === 0) return;
 
-      // 移除图片
-      removeImage: (imageId) => {
+        set({ isUploading: true, uploadProgress: 0 });
+
+        const results = new Array<ImageInfo>(files.length);
+        let completed = 0;
+        let nextIndex = 0;
+
+        const workerCount = Math.min(IMAGE_DECODE_CONCURRENCY, files.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (nextIndex < files.length) {
+              const currentIndex = nextIndex;
+              nextIndex += 1;
+              results[currentIndex] = await buildImageInfo(files[currentIndex]);
+              completed += 1;
+              set({ uploadProgress: Math.round((completed / files.length) * 100) });
+            }
+          })
+        );
+
         set((state) => {
-          const image = state.images.find(img => img.id === imageId);
-          if (image?.url) {
-            URL.revokeObjectURL(image.url);
-          }
-          
+          const images = [...state.images, ...results];
           return {
-            images: state.images.filter(img => img.id !== imageId),
-            selectedImageIds: state.selectedImageIds.filter(id => id !== imageId),
-            currentImageId: state.currentImageId === imageId ? null : state.currentImageId,
+            images,
+            isUploading: false,
+            uploadProgress: 100,
+            currentImageId: state.currentImageId ?? results[0]?.id ?? null,
           };
         });
       },
 
-      // 移除多张图片
-      removeImages: (imageIds) => {
+      // 移除单张图片并释放资源
+      removeImage: (imageId) => {
         set((state) => {
-          // 清理URL
-          imageIds.forEach(imageId => {
-            const image = state.images.find(img => img.id === imageId);
-            if (image?.url) {
-              URL.revokeObjectURL(image.url);
-            }
-          });
-          
+          const target = state.images.find((img) => img.id === imageId);
+          if (target?.url) {
+            URL.revokeObjectURL(target.url);
+          }
+
+          const remainingImages = state.images.filter((img) => img.id !== imageId);
+          const remainingTasks = { ...state.processingTasks };
+          delete remainingTasks[imageId];
+
+          const nextCurrentId =
+            state.currentImageId === imageId
+              ? (remainingImages[0]?.id ?? null)
+              : state.currentImageId;
+
           return {
-            images: state.images.filter(img => !imageIds.includes(img.id)),
-            selectedImageIds: state.selectedImageIds.filter(id => !imageIds.includes(id)),
-            currentImageId: imageIds.includes(state.currentImageId!) ? null : state.currentImageId,
+            images: remainingImages,
+            selectedImageIds: state.selectedImageIds.filter((id) => id !== imageId),
+            currentImageId: nextCurrentId,
+            processingTasks: remainingTasks,
+          };
+        });
+      },
+
+      // 批量移除图片（使用 Set 实现 O(N) 过滤）
+      removeImages: (imageIds) => {
+        if (imageIds.length === 0) return;
+        const removeSet = new Set(imageIds);
+
+        set((state) => {
+          const remainingImages: ImageInfo[] = [];
+          const remainingTasks = { ...state.processingTasks };
+
+          for (const image of state.images) {
+            if (removeSet.has(image.id)) {
+              if (image.url) {
+                URL.revokeObjectURL(image.url);
+              }
+              delete remainingTasks[image.id];
+            } else {
+              remainingImages.push(image);
+            }
+          }
+
+          const nextCurrentId =
+            state.currentImageId && removeSet.has(state.currentImageId)
+              ? (remainingImages[0]?.id ?? null)
+              : state.currentImageId;
+
+          return {
+            images: remainingImages,
+            selectedImageIds: state.selectedImageIds.filter((id) => !removeSet.has(id)),
+            currentImageId: nextCurrentId,
+            processingTasks: remainingTasks,
           };
         });
       },
@@ -197,13 +211,12 @@ export const useImageStore = create<ImageState>()(
       // 清空图片
       clearImages: () => {
         const state = get();
-        // 清理所有URL
-        state.images.forEach(image => {
+        state.images.forEach((image) => {
           if (image.url) {
             URL.revokeObjectURL(image.url);
           }
         });
-        
+
         set({
           images: [],
           selectedImageIds: [],
@@ -225,7 +238,7 @@ export const useImageStore = create<ImageState>()(
       // 选择所有图片
       selectAllImages: () => {
         const state = get();
-        set({ selectedImageIds: state.images.map(img => img.id) });
+        set({ selectedImageIds: state.images.map((img) => img.id) });
       },
 
       // 清空选择
@@ -239,8 +252,8 @@ export const useImageStore = create<ImageState>()(
           const isSelected = state.selectedImageIds.includes(imageId);
           return {
             selectedImageIds: isSelected
-              ? state.selectedImageIds.filter(id => id !== imageId)
-              : [...state.selectedImageIds, imageId]
+              ? state.selectedImageIds.filter((id) => id !== imageId)
+              : [...state.selectedImageIds, imageId],
           };
         });
       },
@@ -253,19 +266,20 @@ export const useImageStore = create<ImageState>()(
       // 获取当前图片
       getCurrentImage: () => {
         const state = get();
-        return state.images.find(img => img.id === state.currentImageId) || null;
+        return state.images.find((img) => img.id === state.currentImageId) || null;
       },
 
       // 获取选中的图片
       getSelectedImages: () => {
         const state = get();
-        return state.images.filter(img => state.selectedImageIds.includes(img.id));
+        const selectedSet = new Set(state.selectedImageIds);
+        return state.images.filter((img) => selectedSet.has(img.id));
       },
 
       // 更新图片信息
       updateImageInfo: (imageId, updates) => {
         set((state) => ({
-          images: state.images.map(img =>
+          images: state.images.map((img) =>
             img.id === imageId ? { ...img, ...updates } : img
           ),
         }));
@@ -323,29 +337,30 @@ export const useImageStore = create<ImageState>()(
       createBatchTask: (name, imageIds) => {
         const taskId = `batch_${safeUUID()}`;
         const state = get();
-        const images = state.images.filter(img => imageIds.includes(img.id));
-        
+        const idSet = new Set(imageIds);
+        const images = state.images.filter((img) => idSet.has(img.id));
+
         const batchTask: BatchTask = {
           id: taskId,
           name,
           images,
-          watermarkConfig: {} as WatermarkConfig, // 将在实际使用时设置
+          watermarkConfig: {} as WatermarkConfig,
           status: 'pending',
           progress: 0,
           createdAt: typeof window !== 'undefined' ? new Date() : new Date(0),
         };
-        
+
         set((state) => ({
           batchTasks: [...state.batchTasks, batchTask],
         }));
-        
+
         return taskId;
       },
 
       // 更新批量任务
       updateBatchTask: (taskId, updates) => {
         set((state) => ({
-          batchTasks: state.batchTasks.map(task =>
+          batchTasks: state.batchTasks.map((task) =>
             task.id === taskId ? { ...task, ...updates } : task
           ),
         }));
@@ -354,14 +369,14 @@ export const useImageStore = create<ImageState>()(
       // 移除批量任务
       removeBatchTask: (taskId) => {
         set((state) => ({
-          batchTasks: state.batchTasks.filter(task => task.id !== taskId),
+          batchTasks: state.batchTasks.filter((task) => task.id !== taskId),
         }));
       },
 
       // 获取批量任务
       getBatchTask: (taskId) => {
         const state = get();
-        return state.batchTasks.find(task => task.id === taskId) || null;
+        return state.batchTasks.find((task) => task.id === taskId) || null;
       },
 
       // 设置拖拽状态
@@ -372,13 +387,14 @@ export const useImageStore = create<ImageState>()(
       // 根据ID获取图片
       getImageById: (imageId) => {
         const state = get();
-        return state.images.find(img => img.id === imageId) || null;
+        return state.images.find((img) => img.id === imageId) || null;
       },
 
       // 根据ID列表获取图片
       getImagesByIds: (imageIds) => {
         const state = get();
-        return state.images.filter(img => imageIds.includes(img.id));
+        const idSet = new Set(imageIds);
+        return state.images.filter((img) => idSet.has(img.id));
       },
 
       // 获取总大小
@@ -407,6 +423,7 @@ export const useImageStore = create<ImageState>()(
     }),
     {
       name: 'image-store',
+      enabled: process.env.NODE_ENV !== 'production',
     }
   )
 );

@@ -784,43 +784,55 @@ export function clearWatermarks(canvas: Canvas): void {
   canvas.renderAll();
 }
 
+export type ExportImageFormat = 'png' | 'jpeg' | 'webp';
+
 /**
- * 导出Canvas为图片
+ * 计算按原图分辨率导出所需的 multiplier 倍率
+ */
+function getExportMultiplier(canvas: Canvas): number {
+  const objects = canvas.getObjects();
+  const backgroundImage = objects.find((obj) => obj.type === 'image') as FabricImage | undefined;
+
+  if (!backgroundImage) return 1;
+
+  const originalWidth = backgroundImage.getOriginalSize().width || backgroundImage.width || canvas.getWidth();
+  const originalHeight = backgroundImage.getOriginalSize().height || backgroundImage.height || canvas.getHeight();
+  const currentWidth = canvas.getWidth();
+  const currentHeight = canvas.getHeight();
+
+  if (currentWidth <= 0 || currentHeight <= 0) return 1;
+  return Math.max(originalWidth / currentWidth, originalHeight / currentHeight);
+}
+
+/**
+ * 导出Canvas为图片 DataURL
  */
 export function exportCanvasAsImage(
   canvas: Canvas,
-  format: 'png' | 'jpeg' = 'png',
+  format: ExportImageFormat = 'png',
   quality: number = 1.0
 ): string {
-  // 获取Canvas中的背景图片（通常是第一个对象）
-  const objects = canvas.getObjects();
-  const backgroundImage = objects.find(obj => obj.type === 'image') as FabricImage;
-
-  if (backgroundImage) {
-    // 计算原始图片尺寸与当前Canvas尺寸的比例
-    const originalWidth = backgroundImage.getOriginalSize().width || backgroundImage.width || canvas.getWidth();
-    const originalHeight = backgroundImage.getOriginalSize().height || backgroundImage.height || canvas.getHeight();
-
-    const currentWidth = canvas.getWidth();
-    const currentHeight = canvas.getHeight();
-
-    // 计算需要的缩放倍数以恢复原始分辨率
-    const scaleX = originalWidth / currentWidth;
-    const scaleY = originalHeight / currentHeight;
-    const multiplier = Math.max(scaleX, scaleY);
-
-    return canvas.toDataURL({
-      format: format === 'png' ? 'png' : 'jpeg',
-      quality: format === 'jpeg' ? quality : 1.0,
-      multiplier: multiplier, // 使用计算出的倍数恢复原始分辨率
-    });
-  }
-
-  // 如果没有背景图片，使用默认导出
+  const multiplier = getExportMultiplier(canvas);
   return canvas.toDataURL({
-    format: format === 'png' ? 'png' : 'jpeg',
-    quality: format === 'jpeg' ? quality : 1.0,
-    multiplier: 1,
+    format,
+    quality: format === 'png' ? 1.0 : quality,
+    multiplier,
+  });
+}
+
+/**
+ * 异步导出Canvas为二进制 Blob（避免超大 Base64 字符串占用内存）
+ */
+export function exportCanvasAsBlob(
+  canvas: Canvas,
+  format: ExportImageFormat = 'png',
+  quality: number = 1.0
+): Promise<Blob | null> {
+  const multiplier = getExportMultiplier(canvas);
+  return canvas.toBlob({
+    format,
+    quality: format === 'png' ? 1.0 : quality,
+    multiplier,
   });
 }
 

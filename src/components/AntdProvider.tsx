@@ -1,7 +1,7 @@
 'use client';
 
+import { useMemo, useSyncExternalStore } from 'react';
 import { ConfigProvider, type ThemeConfig } from 'antd';
-import { useSyncExternalStore } from 'react';
 import zhCN from 'antd/locale/zh_CN';
 import enUS from 'antd/locale/en_US';
 import { usePathname } from 'next/navigation';
@@ -36,9 +36,23 @@ function subscribeMotionPreference(onChange: () => void) {
 
 export function AntdProvider({ children }: { children: React.ReactNode }) {
   const locale = getLocaleFromPathname(usePathname());
-  const reducedMotion = useSyncExternalStore(subscribeMotionPreference,
-    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches, () => false);
-  // 弹层定位依赖动效生命周期；使用库的 motion token，而非全局压缩动画时长。
-  const theme = { ...workspaceTheme, token: { ...workspaceTheme.token, motion: !reducedMotion } };
-  return <ConfigProvider locale={locale === 'en' ? enUS : zhCN} theme={theme}>{children}</ConfigProvider>;
+  const reducedMotion = useSyncExternalStore(
+    subscribeMotionPreference,
+    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    () => false
+  );
+  // 缓存 theme 对象，避免路由切换或无关渲染触发 Antd 整树样式重算
+  const theme = useMemo<ThemeConfig>(
+    () => ({
+      ...workspaceTheme,
+      token: { ...workspaceTheme.token, motion: !reducedMotion },
+    }),
+    [reducedMotion]
+  );
+
+  return (
+    <ConfigProvider locale={locale === 'en' ? enUS : zhCN} theme={theme}>
+      {children}
+    </ConfigProvider>
+  );
 }
