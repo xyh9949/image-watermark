@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1 - 2026-12-12
+
+- Keep files, drafts and completed outputs in memory when switching tools in the same language. Warn before clearing the session on a language change.
+- Reject animated watermark sources instead of exporting a still frame. Show upload feedback on mobile and preserve literal filenames in batch templates.
+- Resume compression after appending images. Distinguish partial downloads from complete batches and recognize images with missing or generic MIME types.
+- Preserve unrelated drafts when clearing GPS, guard conflicting edits, write numeric EXIF orientation values and identify fields that failed to write.
+
 ## 1.8.0 - 2026-12-12
 
 - Add a local batch image converter in Chinese and English with JPG, PNG, WebP and AVIF outputs, HEIC/HEIF input and scalable SVG rasterization.

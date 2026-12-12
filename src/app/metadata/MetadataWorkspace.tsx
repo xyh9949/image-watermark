@@ -18,6 +18,7 @@ import {
   Search,
   Tags,
   Trash2,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ToolWorkspace } from '@/components/ToolWorkspace';
+import { useSessionField } from '@/app/lib/stores/toolSession';
 import { cn, safeUUID } from '@/lib/utils';
 import { downloadBlob, zipFilesStore } from '@/app/lib/utils/fileHelpers';
 import { getCopy, type Locale } from '@/app/lib/i18n';
@@ -70,11 +72,39 @@ function createFileState(file: File): MetadataFileState {
   };
 }
 
+const draftFields = Object.keys(EMPTY_METADATA_DRAFT) as (keyof MetadataEditDraft)[];
+
+function dirtyFields(file: MetadataFileState) {
+  return draftFields.filter(key => file.draft[key] !== file.baseDraft[key]);
+}
+
+function hasDraft(file: MetadataFileState) {
+  return dirtyFields(file).length > 0 || file.tags.some(tag => tag.changed);
+}
+
+// 普通表单提交的是无分组的别名，表格提交的是完整键名。数字写入后缀 # 不属于回读键。
+function writeErrors(file: MetadataFileState, failures: MetadataWriteResultTags) {
+  const byKey = new Map(failures.map(({ key, error }) => [key.replace(/#$/, ''), error]));
+  const failedFields = failures.length ? dirtyFields(file).filter(field => {
+    const oneField = { ...file.baseDraft, [field]: file.draft[field] };
+    return Object.keys(buildCommonMetadataEntries(oneField, file.baseDraft)).some(key => byKey.has(key.replace(/#$/, '')));
+  }) : [];
+  return {
+    failedFields,
+    errorFor: (tag: MetadataTag) => byKey.get(tag.key) ?? byKey.get(tag.name),
+  };
+}
+
+function failedMessage(message: string, failures: MetadataWriteResultTags) {
+  const keys = failures.map(item => item.key.replace(/#$/, ''));
+  return keys.length ? message + ': ' + keys.join(', ') : message;
+}
+
 export function MetadataWorkspace({ locale }: { locale: Locale }) {
   const copy = getCopy(locale).metadata;
-  const [files, setFiles] = useState<MetadataFileState[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
+  const [files, setFiles] = useSessionField('metadataFiles');
+  const [activeId, setActiveId] = useSessionField('metadataActive');
+  const [selectedFileIds, setSelectedFileIds] = useSessionField('metadataSelected');
   const [operationMode, setOperationMode] = useState<OperationMode>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +131,7 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
     setFiles((currentFiles) => currentFiles.map((fileState) => (
       fileState.id === id ? updater(fileState) : fileState
     )));
-  }, []);
+  }, [setFiles]);
 
   // 先回读再提交新文件，读回失败或仍有目标字段时保留上一个文件供重试，禁止导出。
   const readAndStoreMetadata = useCallback(async (
@@ -116,27 +146,30 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
 
     try {
       const tags = await readMetadataAsync(file);
-      if (!mountedRef.current) return false;
+      // 切换工具后也要把已启动的读取提交到会话，防止文件永久停留在读取状态。
       if (removal && hasRemainingMetadata(tags, removal, keys)) throw new Error(copy.messages.verifyFailed);
-      const failedTagMap = new Map(failedTags.map((item) => [item.key, item.error]));
-      const nextTags = tags.map((tag) => {
-        const tagError = failedTagMap.get(tag.key);
-        // 回读值就是文件现状，部分写入失败只标红，不能把原值再作为新改动提交。
-        return tagError ? { ...tag, error: tagError } : tag;
+      const baseDraft = buildDraftFromTags(tags);
+      updateFileState(id, previous => {
+        const draft = { ...baseDraft };
+        const pending = new Map<string, MetadataTag>();
+        // 清 GPS 后以回读内容为新基线，叠加无关的未提交改动，不把已清除的值写回。
+        if (removal === 'gps') {
+          for (const key of dirtyFields(previous)) draft[key] = previous.draft[key];
+          for (const tag of previous.tags) if (tag.changed) pending.set(tag.key, tag);
+        }
+        const { errorFor, failedFields } = writeErrors(previous, failedTags);
+        const nextTags = tags.map(tag => {
+          const edit = pending.get(tag.key);
+          return edit ? { ...tag, displayValue: edit.displayValue, changed: true } : { ...tag, error: errorFor(tag) };
+        });
+        return {
+          ...previous, currentFile: file, tags: nextTags, draft, baseDraft, failedFields,
+          selectedTagKeys: previous.selectedTagKeys.filter(key => nextTags.some(tag => tag.key === key)),
+          status: 'ready',
+          modified: previous.modified || modified,
+          error: failedTags.length ? failedMessage(copy.messages.partialWrite, failedTags) : undefined,
+        };
       });
-      const draft = buildDraftFromTags(nextTags);
-
-      updateFileState(id, (fileState) => ({
-        ...fileState,
-        currentFile: file,
-        tags: nextTags,
-        draft,
-        baseDraft: draft,
-        selectedTagKeys: fileState.selectedTagKeys.filter((key) => nextTags.some((tag) => tag.key === key)),
-        status: 'ready',
-        modified: fileState.modified || modified,
-        error: failedTags.length ? copy.messages.partialWrite : undefined,
-      }));
       return true;
     } catch {
       updateFileState(id, (fileState) => ({
@@ -165,7 +198,7 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
     for (const fileState of nextFileStates) {
       void readAndStoreMetadata(fileState.id, fileState.currentFile);
     }
-  }, [copy.messages, readAndStoreMetadata]);
+  }, [copy.messages, readAndStoreMetadata, setActiveId, setFiles, setSelectedFileIds]);
 
   const clearFiles = () => {
     setFiles([]);
@@ -186,6 +219,7 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
     if (!activeFile) return;
     updateFileState(activeFile.id, (fileState) => ({
       ...fileState,
+      failedFields: fileState.failedFields?.filter(key => key !== field),
       draft: {
         ...fileState.draft,
         [field]: value,
@@ -241,7 +275,11 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
     const advancedEntries = Object.fromEntries(
       activeFile.tags
         .filter((tag) => tag.editable && tag.changed)
-        .map((tag) => [tag.key, parseEditedTagValue(tag)])
+        .map(tag => {
+          // 高级表格兼容方向的数字码与原始描述；保留 IFD0 等分组限制。
+          const numeric = tag.name === 'Orientation' && /^[1-8]$/.test(tag.displayValue.trim());
+          return numeric ? [tag.key + '#', Number(tag.displayValue)] : [tag.key, parseEditedTagValue(tag)];
+        })
     );
     const entries = {
       ...commonEntries,
@@ -256,15 +294,17 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
 
     updateFileState(activeFile.id, (fileState) => ({ ...fileState, status: 'writing', error: undefined }));
     const result = await writeMetadataEntriesAsync(activeFile.currentFile, entries).catch(() => null);
-    if (!mountedRef.current) return;
 
     if (result?.success && result.file) {
       if (await readAndStoreMetadata(activeFile.id, result.file, true, result.failedTags)) {
-        setNotice(result.failedTags.length ? copy.messages.partialWrite : copy.messages.writeSuccess);
+        if (result.failedTags.length) setError(failedMessage(copy.messages.partialWrite, result.failedTags));
+        else setNotice(copy.messages.writeSuccess);
       } else setError(copy.messages.readFailed);
     } else {
-      markFailedTags(activeFile.id, result?.failedTags ?? [], copy.messages.writeFailed);
-      setError(copy.messages.writeFailed);
+      const failures = result?.failedTags ?? [];
+      const message = failedMessage(copy.messages.writeFailed, failures);
+      markFailedTags(activeFile.id, failures, message);
+      setError(message);
     }
 
     setOperationMode(null);
@@ -272,6 +312,14 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
 
   const runSingleClear = async (mode: 'all' | 'gps' | 'selected') => {
     if (!activeFile) return;
+
+    const editingGps = dirtyFields(activeFile).some(key => key.startsWith('gps')) ||
+      activeFile.tags.some(tag => tag.changed && (/^GPS/i.test(tag.name) || tag.key.startsWith('GPS:')));
+    if (mode === 'gps' ? editingGps : hasDraft(activeFile)) {
+      setNotice(null);
+      setError(copy.messages.pendingEdits(activeFile.currentFile.name));
+      return;
+    }
 
     setOperationMode(mode === 'all' ? 'clearAll' : mode === 'gps' ? 'clearGps' : 'clearSelected');
     setNotice(null);
@@ -283,7 +331,6 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
       : mode === 'gps'
         ? clearGpsAsync(activeFile.currentFile)
         : clearSelectedMetadataAsync(activeFile.currentFile, activeFile.selectedTagKeys)).catch(() => null);
-    if (!mountedRef.current) return;
 
     if (result?.success && result.file && !result.failedTags.length &&
         await readAndStoreMetadata(activeFile.id, result.file, true, [], mode, activeFile.selectedTagKeys)) {
@@ -291,7 +338,7 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
         mode === 'all'
           ? copy.messages.clearAllSuccess
           : mode === 'gps'
-            ? copy.messages.clearGpsSuccess
+            ? (hasDraft(activeFile) ? copy.messages.gpsWithDraft : copy.messages.clearGpsSuccess)
             : copy.messages.clearSelectedSuccess
       );
     } else {
@@ -303,12 +350,21 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
   };
 
   const runBatchClear = async (mode: 'all' | 'gps') => {
-    if (selectedFiles.length === 0) return;
+    if (!selectedFiles.length || selectedFiles.some(file => file.status === 'reading' || file.status === 'writing')) return;
+    // 批量清除会立即打包，不能悄悄省略任何勾选文件的草稿。
+    const unsaved = selectedFiles.find(hasDraft);
+    if (unsaved) {
+      setActiveId(unsaved.id);
+      setNotice(null);
+      setError(copy.messages.pendingEdits(unsaved.currentFile.name));
+      return;
+    }
 
     setOperationMode(mode === 'all' ? 'batchAll' : 'batchGps');
     setNotice(null);
     setError(null);
 
+    // 离开时只完成在途文件的回读，不继续排队或在其他工具触发下载。
     const completedFiles: File[] = [];
     const failedNames: string[] = [];
 
@@ -318,7 +374,6 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
       const result = await (mode === 'all'
         ? clearMetadataAsync(fileState.currentFile)
         : clearGpsAsync(fileState.currentFile)).catch(() => null);
-      if (!mountedRef.current) break;
 
       if (result?.success && result.file && !result.failedTags.length &&
           await readAndStoreMetadata(fileState.id, result.file, true, [], mode)) {
@@ -356,23 +411,26 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
   };
 
   const markFailedTags = (id: string, failedTags: MetadataWriteResultTags, fallbackError: string) => {
-    const failedTagMap = new Map(failedTags.map((item) => [item.key, item.error]));
-    updateFileState(id, (fileState) => ({
-      ...fileState,
-      status: 'ready',
-      error: fallbackError,
-      tags: fileState.tags.map((tag) => {
-        const tagError = failedTagMap.get(tag.key);
-        return tagError ? { ...tag, error: tagError, changed: true } : tag;
-      }),
-    }));
+    updateFileState(id, file => {
+      const { errorFor, failedFields } = writeErrors(file, failedTags);
+      return {
+        ...file, status: 'ready', failedFields, error: fallbackError,
+        tags: file.tags.map(tag => ({ ...tag, error: errorFor(tag) })),
+      };
+    });
   };
 
-  const hasChangedFields = activeFile
-    ? Object.keys(buildCommonMetadataEntries(activeFile.draft, activeFile.baseDraft)).length > 0 ||
-      activeFile.tags.some((tag) => tag.editable && tag.changed)
-    : false;
+  const discardDraft = () => {
+    if (!activeFile) return;
+    updateFileState(activeFile.id, file => ({
+      ...file, draft: file.baseDraft, failedFields: [], error: undefined,
+      tags: file.tags.map(tag => ({ ...tag, displayValue: displayMetadataValue(tag.value), changed: false, error: undefined })),
+    }));
+    setError(null);
+    setNotice(null);
+  };
 
+  const hasChangedFields = !!activeFile && hasDraft(activeFile);
   const isBusy = operationMode !== null || files.some((fileState) => (
     fileState.status === 'reading' || fileState.status === 'writing'
   ));
@@ -402,7 +460,7 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
         {
           id: 'edit', label: copy.page.editTab,
           content: <EditPanel copy={copy} locale={locale} fileState={activeFile}
-            selectedFileCount={selectedFiles.length} operationMode={operationMode}
+            selectedFileCount={selectedFiles.length} operationMode={operationMode} busy={isBusy} onDiscard={discardDraft}
             hasChangedFields={hasChangedFields} onDraftChange={updateDraft} onApplyEdits={applyEdits}
             onClearAll={() => void runSingleClear('all')} onClearGps={() => void runSingleClear('gps')}
             onClearSelected={() => void runSingleClear('selected')}
@@ -719,6 +777,8 @@ function EditPanel({
   fileState,
   selectedFileCount,
   operationMode,
+  busy: isWriting,
+  onDiscard,
   hasChangedFields,
   onDraftChange,
   onApplyEdits,
@@ -734,6 +794,8 @@ function EditPanel({
   fileState: MetadataFileState | null;
   selectedFileCount: number;
   operationMode: OperationMode;
+  busy: boolean;
+  onDiscard: () => void;
   hasChangedFields: boolean;
   onDraftChange: (field: keyof MetadataEditDraft, value: string) => void;
   onApplyEdits: () => void;
@@ -744,7 +806,6 @@ function EditPanel({
   onBatchClearGps: () => void;
   onDownload: () => void;
 }) {
-  const isWriting = operationMode !== null || fileState?.status === 'reading' || fileState?.status === 'writing';
   const selectedTagCount = fileState?.selectedTagKeys.length ?? 0;
 
   if (!fileState) {
@@ -758,44 +819,57 @@ function EditPanel({
     );
   }
 
+  const fieldProps = (key: keyof MetadataEditDraft) => ({
+    label: copy.fields[key],
+    value: fileState.draft[key],
+    invalid: fileState.failedFields?.includes(key),
+    onChange: (value: string) => onDraftChange(key, value),
+  });
+
   return (
     <div className="tool-control-panel">
-      <div className="tool-panel-heading"><h2>{copy.editor.common}</h2></div>
+      <div className="tool-panel-heading">
+        <h2>{copy.editor.common}</h2>
+        {hasChangedFields && <Button variant="ghost" size="icon" title={copy.messages.discard}
+          aria-label={copy.messages.discard} disabled={isWriting} onClick={onDiscard}><Undo2 size={16} /></Button>}
+      </div>
       <div className="tool-control-body space-y-4">
       <Card>
         <CardContent className="space-y-4">
           {/* 读取与写回会重新生成草稿，期间锁定输入，避免用户的新输入被覆盖。 */}
           <fieldset disabled={isWriting || fileState.status !== 'ready'} className="grid min-w-0 gap-3">
-            <TextField label={copy.fields.title} value={fileState.draft.title} onChange={(value) => onDraftChange('title', value)} />
-            <TextareaField label={copy.fields.description} value={fileState.draft.description} onChange={(value) => onDraftChange('description', value)} />
-            <TextField label={copy.fields.keywords} value={fileState.draft.keywords} onChange={(value) => onDraftChange('keywords', value)} />
-            <TextField label={copy.fields.author} value={fileState.draft.author} onChange={(value) => onDraftChange('author', value)} />
-            <TextField label={copy.fields.copyright} value={fileState.draft.copyright} onChange={(value) => onDraftChange('copyright', value)} />
+            <TextField {...fieldProps('title')} />
+            <TextareaField {...fieldProps('description')} />
+            <TextField {...fieldProps('keywords')} />
+            <TextField {...fieldProps('author')} />
+            <TextField {...fieldProps('copyright')} />
             {/* 较少使用的拍摄和 GPS 字段折叠，所有字段的草稿仍保留在 fileState。 */}
             <Disclosure  title={<>{getCopy(locale).workspace.capture}</>} className="tool-disclosure">
               <div className="space-y-3">
-            <TextField
-              label={copy.fields.capturedAt}
-              type="datetime-local"
-              value={fileState.draft.capturedAt}
-              onChange={(value) => onDraftChange('capturedAt', value)}
-            />
+            <TextField type="datetime-local" {...fieldProps('capturedAt')} />
             <div className="grid grid-cols-2 gap-3">
-              <TextField label={copy.fields.make} value={fileState.draft.make} onChange={(value) => onDraftChange('make', value)} />
-              <TextField label={copy.fields.model} value={fileState.draft.model} onChange={(value) => onDraftChange('model', value)} />
+              <TextField {...fieldProps('make')} />
+              <TextField {...fieldProps('model')} />
             </div>
-            <TextField label={copy.fields.lens} value={fileState.draft.lens} onChange={(value) => onDraftChange('lens', value)} />
+            <TextField {...fieldProps('lens')} />
             <div className="grid grid-cols-2 gap-3">
-              <TextField label={copy.fields.orientation} value={fileState.draft.orientation} onChange={(value) => onDraftChange('orientation', value)} />
-              <TextField label={copy.fields.software} value={fileState.draft.software} onChange={(value) => onDraftChange('software', value)} />
+              <div className="min-w-0 space-y-1.5">
+                <Label className="text-xs" htmlFor="metadata-orientation">{copy.fields.orientation}</Label>
+                <Select id="metadata-orientation" allowClear disabled={isWriting || fileState.status !== 'ready'}
+                  value={fileState.draft.orientation || undefined}
+                  status={fileState.failedFields?.includes('orientation') ? 'error' : undefined}
+                  options={copy.fields.orientations.map((description, i) => ({ value: String(i + 1), label: (i + 1) + ' · ' + description }))}
+                  onChange={value => onDraftChange('orientation', value ?? '')} />
+              </div>
+              <TextField {...fieldProps('software')} />
             </div>
-            <TextareaField label={copy.fields.comment} value={fileState.draft.comment} onChange={(value) => onDraftChange('comment', value)} />
+            <TextareaField {...fieldProps('comment')} />
               </div></Disclosure>
             <Disclosure  title={<>{getCopy(locale).workspace.gps}</>} className="tool-disclosure">
             <div className="grid gap-3">
-              <TextField label={copy.fields.gpsLatitude} value={fileState.draft.gpsLatitude} onChange={(value) => onDraftChange('gpsLatitude', value)} />
-              <TextField label={copy.fields.gpsLongitude} value={fileState.draft.gpsLongitude} onChange={(value) => onDraftChange('gpsLongitude', value)} />
-              <TextField label={copy.fields.gpsAltitude} value={fileState.draft.gpsAltitude} onChange={(value) => onDraftChange('gpsAltitude', value)} />
+              <TextField {...fieldProps('gpsLatitude')} />
+              <TextField {...fieldProps('gpsLongitude')} />
+              <TextField {...fieldProps('gpsAltitude')} />
             </div>
             </Disclosure>
           </fieldset>
@@ -862,11 +936,13 @@ function EditPanel({
 }
 
 function TextField({
+  invalid,
   label,
   value,
   type = 'text',
   onChange,
 }: {
+  invalid?: boolean;
   label: string;
   value: string;
   type?: string;
@@ -876,16 +952,18 @@ function TextField({
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id} className="text-xs">{label}</Label>
-      <Input id={id} type={type} value={value} onChange={(event) => onChange(event.target.value)} />
+      <Input id={id} status={invalid ? 'error' : undefined} aria-invalid={invalid} type={type} value={value} onChange={(event) => onChange(event.target.value)} />
     </div>
   );
 }
 
 function TextareaField({
+  invalid,
   label,
   value,
   onChange,
 }: {
+  invalid?: boolean;
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -895,6 +973,7 @@ function TextareaField({
     <div className="space-y-1.5">
       <Label htmlFor={id} className="text-xs">{label}</Label>
       <AntInput.TextArea
+        status={invalid ? 'error' : undefined} aria-invalid={invalid}
         id={id}
         value={value}
         onChange={(event) => onChange(event.target.value)}

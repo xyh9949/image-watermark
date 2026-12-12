@@ -49,6 +49,7 @@ export interface MetadataFileState {
   tags: MetadataTag[];
   draft: MetadataEditDraft;
   baseDraft: MetadataEditDraft;
+  failedFields?: (keyof MetadataEditDraft)[];
   selectedTagKeys: string[];
   status: MetadataStatus;
   modified: boolean;

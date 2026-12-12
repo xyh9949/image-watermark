@@ -4,7 +4,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { LocalUpload } from '@/components/ui/local-upload';
-import { Input, Modal, Radio, Segmented, Tooltip } from 'antd';
+import { Alert, Input, Modal, Radio, Segmented, Tooltip } from 'antd';
 import dynamic from 'next/dynamic';
 import { ToolWorkspace } from '@/components/ToolWorkspace';
 import { ObjectUrlImage } from '@/components/ObjectUrlImage';
@@ -18,28 +18,23 @@ import { Upload, FileImage, Download, FileArchive, CheckCircle, XCircle, Package
 import { cn, safeUUID } from '@/lib/utils';
 import { getCopy, type Locale } from '@/app/lib/i18n';
 import { createImageCompressor, validTargetKB, type CompressionSettings } from '@/app/lib/compression/imageCompression';
+import { useSessionField, type UploadedFileItem, type CompressedFile } from '@/app/lib/stores/toolSession';
 import { downloadBlob, formatFileSize, zipFilesStore } from '@/app/lib/utils/fileHelpers';
 
-const COMPRESS_ACCEPT = '.jpg,.jpeg,.png,.apng,.webp,.gif';
+const COMPRESS_TYPES: Record<string, string> = {
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+  '.apng': 'image/apng', '.webp': 'image/webp', '.gif': 'image/gif',
+};
+const COMPRESS_ACCEPT = Object.keys(COMPRESS_TYPES).join(',');
 const ComparePreview = dynamic(() => import('./ComparePreview'));
-const COMPRESS_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/apng', 'image/webp', 'image/gif']);
+const COMPRESS_MIME_TYPES = new Set(Object.values(COMPRESS_TYPES));
 
-interface UploadedFileItem {
-  id: string;
-  file: File;
-}
-
-interface CompressedFile {
-  id: string;
-  originalFile: File;
-  compressedFile: File | null;
-  originalSize: number;
-  compressedSize: number;
-  compressionRatio: number;
-  status: 'pending' | 'processing' | 'completed' | 'error';
-  error?: string;
-  warning?: string;
-  notice?: string;
+// 文件管理器有时只提供通用 MIME。按后缀补齐类型，Worker 仍需验证文件头并实际解码。
+function normalizeImage(file: File) {
+  if (COMPRESS_MIME_TYPES.has(file.type)) return file;
+  if (file.type && file.type !== 'application/octet-stream' && file.type !== 'image/jpg') return null;
+  const type = COMPRESS_TYPES[file.name.slice(file.name.lastIndexOf('.')).toLowerCase()];
+  return type ? new File([file], file.name, { type, lastModified: file.lastModified }) : null;
 }
 
 // 文件上传组件
@@ -222,6 +217,7 @@ function CompressionControlPanel({
   locale: Locale;
 }) {
   const completedResults = results.filter((r) => r.status === 'completed');
+  const pending = files.length - results.length;
   const labels = getCopy(locale).compress.controls;
   const target = settings.mode === 'target';
   const invalid = target && !validTargetKB(settings.targetKB);
@@ -311,13 +307,13 @@ function CompressionControlPanel({
         ) : (
           <Button
             className="w-full"
-            variant={completedResults.length > 0 ? 'outline' : 'default'}
+            variant={completedResults.length > 0 && !pending ? 'outline' : 'default'}
             size="lg"
             onClick={onStartCompression}
             disabled={files.length === 0 || isDownloading || invalid}
           >
             <PackageOpen className="w-4 h-4 mr-2" />
-            {labels.start(files.length)}
+            {results.length && pending ? labels.resume(pending) : labels.start(files.length)}
           </Button>
         )}
 
@@ -327,9 +323,10 @@ function CompressionControlPanel({
           </div>
         )}
         {completedResults.length > 0 && !isProcessing && (
-          <Button className="w-full" onClick={onDownloadAll} disabled={isDownloading}>
+          <Button className="w-full" variant={pending ? 'outline' : 'default'} onClick={onDownloadAll} disabled={isDownloading}>
             <Download className="size-4" />{isDownloading ? resultCopy.packaging
-              : target && completedResults.length < results.length ? resultCopy.downloadReady : resultCopy.downloadAll}
+              : completedResults.length === files.length ? resultCopy.downloadAll
+              : target && !pending ? resultCopy.downloadReady : resultCopy.downloadPartial(completedResults.length, files.length)}
           </Button>
         )}
         <small>{getCopy(locale).workspace.originalSafe}</small>
@@ -482,19 +479,13 @@ function ResultsPreviewPanel({
 
 export function CompressWorkspace({ locale }: { locale: Locale }) {
   const pageCopy = getCopy(locale).compress.page;
-  const [files, setFiles] = useState<UploadedFileItem[]>([]);
-  const [results, setResults] = useState<CompressedFile[]>([]);
+  const [skipped, setSkipped] = useState(0);
+  const [files, setFiles] = useSessionField('compressionFiles');
+  const [results, setResults] = useSessionField('compressionResults');
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [isDownloading, setIsDownloading] = useState(false);
-  const [settings, setSettings] = useState<CompressionSettings>({
-    mode: 'smart',
-    targetKB: '200',
-    allowResize: false,
-    quality: 'medium',
-    removeMetadata: true,
-    deepCompression: false,
-  });
+  const [settings, setSettings] = useSessionField('compressionSettings');
 
   const mountedRef = useRef(true);
   const compressorRef = useRef<ReturnType<typeof createImageCompressor> | null>(null);
@@ -511,12 +502,14 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
 
   const onDrop = useCallback((acceptedFiles: File[]) => {
     const imageItems = acceptedFiles
-      .filter((file) => COMPRESS_MIME_TYPES.has(file.type))
+      .map(normalizeImage)
+      .filter((file): file is File => !!file)
       .map((file) => ({ id: safeUUID(), file }));
+    setSkipped(acceptedFiles.length - imageItems.length);
     if (imageItems.length > 0) {
       setFiles((prev) => [...prev, ...imageItems]);
     }
-  }, []);
+  }, [setFiles]);
 
   const compressFile = async (
     { id, file }: UploadedFileItem,
@@ -561,15 +554,18 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
     if (files.length === 0 || compressorRef.current || isDownloading) return;
 
     setIsProcessing(true);
-    setProgress(0);
-    setResults([]);
+    // 结果按队列顺序追加。停止后继续或新加文件时复用已完成的前缀，设置改变会清空前缀。
+    const finished = results.length < files.length ? results : [];
+    setProgress(finished.length / files.length * 100);
+    setResults(finished);
 
     const compressor = createImageCompressor(locale);
     compressorRef.current = compressor;
     try {
-      const newResults: CompressedFile[] = [];
+      const newResults = [...finished];
       // 用本批实例识别结果，避免停止后立即重启时旧任务回写新一批的进度和文件。
-      for (const [index, item] of files.entries()) {
+      for (let index = finished.length; index < files.length; index++) {
+        const item = files[index];
         if (compressorRef.current !== compressor) break;
         const result = await compressFile(item, compressor);
         if (compressorRef.current !== compressor) break;
@@ -629,6 +625,7 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
   };
 
   const clearFiles = () => {
+    setSkipped(0);
     setFiles([]);
     setResults([]);
     setProgress(0);
@@ -652,6 +649,7 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
       fileCount={files.length}
       locale={locale}
       busy={isProcessing || isDownloading}
+      status={skipped > 0 && <Alert type="warning" showIcon title={pageCopy.skipped(skipped)} />}
       panels={[
         {
           id: 'upload',

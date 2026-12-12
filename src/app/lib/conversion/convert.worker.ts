@@ -1,5 +1,5 @@
 import type { AVIFModule } from '@jsquash/avif/codec/enc/avif_enc.js';
-import { isAnimatedPng } from '../compression/targetSize';
+import { isAnimatedPng, isAnimatedWebp } from '../utils/animation';
 import { fitsCanvas, outputTypes, type ConversionRequest, type ConversionResult, type ConversionSettings } from './formats';
 
 let avif: AVIFModule | undefined;
@@ -14,7 +14,7 @@ async function decode(file: File): Promise<ImageBitmap | 'animation' | 'invalid'
   const brand = ascii.slice(4, 8) === 'ftyp' ? ascii.slice(8, 12) : '';
   const heic = ['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'].includes(brand);
   if (brand === 'avis' || brand === 'msf1' || brand === 'hevc' || brand === 'hevx' ||
-      (webp && ascii.slice(12, 16) === 'VP8X' && (header[20] & 2))) return 'animation';
+      (webp && isAnimatedWebp(header))) return 'animation';
   if (!png && !jpeg && !webp && !heic && brand !== 'avif') return 'invalid';
   if (png && isAnimatedPng(new Uint8Array(await file.arrayBuffer()))) return 'animation';
   try {

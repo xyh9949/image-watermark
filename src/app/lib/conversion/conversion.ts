@@ -1,3 +1,4 @@
+import { hasSvgAnimation } from '../utils/animation';
 import { fitsCanvas, isSvg, type ConversionRequest, type ConversionResult, type ConversionSettings } from './formats';
 
 // Worker 无法可靠解码 SVG。只通过隔离的 Image 解码序列化结果，绝不向页面插入原始标记。
@@ -5,11 +6,7 @@ async function rasterizeSvg(file: File, targetWidth: number | null): Promise<Ima
   const doc = new DOMParser().parseFromString(await file.text(), 'image/svg+xml');
   const root = doc.documentElement;
   if (!(root instanceof SVGSVGElement) || doc.querySelector('parsererror')) throw new Error('Invalid SVG');
-  // 对声明了 SMIL 或 CSS 关键帧的 SVG 不做静态快照，避免与位图动图的处理规则不一致。
-  if (root.querySelector('animate, animateMotion, animateTransform, set') ||
-      Array.from(root.querySelectorAll('style')).some(style => /@(?:-webkit-)?keyframes\b/i.test(style.textContent))) {
-    return 'animation';
-  }
+  if (hasSvgAnimation(root)) return 'animation';
   const box = root.viewBox.baseVal;
   const length = (value: SVGLength) => value.unitType === SVGLength.SVG_LENGTHTYPE_PERCENTAGE ? 0 : value.value;
   const w = length(root.width.baseVal);

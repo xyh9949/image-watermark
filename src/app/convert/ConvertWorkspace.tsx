@@ -5,6 +5,7 @@ import { Alert, Progress, Tag } from 'antd';
 import { ArrowLeftRight, ChevronLeft, ChevronRight, Download, FileImage, FileArchive, Plus, Square, Trash2, Upload, X } from 'lucide-react';
 import { getCopy, type Locale } from '@/app/lib/i18n';
 import { createConverter } from '@/app/lib/conversion/conversion';
+import { useSessionField, type ConversionItem as Item } from '@/app/lib/stores/toolSession';
 import { accept, isSvg, type ConversionResult, type ConversionSettings } from '@/app/lib/conversion/formats';
 import { dedupeFileName, downloadBlob, formatFileSize, zipFilesStore } from '@/app/lib/utils/fileHelpers';
 import { ToolWorkspace } from '@/components/ToolWorkspace';
@@ -13,12 +14,6 @@ import { LocalUpload } from '@/components/ui/local-upload';
 import { Button } from '@/components/ui/button';
 import { safeUUID } from '@/lib/utils';
 import { ConversionControls } from './ConversionControls';
-
-interface Item {
-  id: string;
-  file: File;
-  result?: ConversionResult;
-}
 
 function output(item: Item) {
   return item.result && 'blob' in item.result ? item.result : undefined;
@@ -30,9 +25,9 @@ function canPreview(file: File) {
 
 export function ConvertWorkspace({ locale }: { locale: Locale }) {
   const { convert: copy, workspace } = getCopy(locale);
-  const [settings, setSettings] = useState<ConversionSettings>({ format: 'JPG', quality: 85, background: '#ffffff', svgWidth: null });
-  const [items, setItems] = useState<Item[]>([]);
-  const [activeId, setActiveId] = useState('');
+  const [settings, setSettings] = useSessionField('conversionSettings');
+  const [items, setItems] = useSessionField('conversionItems');
+  const [activeId, setActiveId] = useSessionField('conversionActive');
   const [processing, setProcessing] = useState('');
   const [packing, setPacking] = useState(false);
   const [notice, setNotice] = useState('');

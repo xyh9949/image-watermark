@@ -272,6 +272,17 @@ export function downloadModifiedFile(file: File) {
   }, 1000);
 }
 
+// ExifTool 默认返回可读描述，方向字段统一用 EXIF 的 1 到 8 作为表单值。
+const orientationNames = [
+  'Horizontal (normal)', 'Mirror horizontal', 'Rotate 180', 'Mirror vertical',
+  'Mirror horizontal and rotate 270 CW', 'Rotate 90 CW', 'Mirror horizontal and rotate 90 CW', 'Rotate 270 CW',
+];
+
+function orientationCode(value: string) {
+  const code = orientationNames.indexOf(value) + 1;
+  return code ? String(code) : value;
+}
+
 export function buildDraftFromTags(tags: MetadataTag[]): MetadataEditDraft {
   return {
     title: findTagDisplayValue(tags, ['Title', 'ObjectName']),
@@ -283,7 +294,7 @@ export function buildDraftFromTags(tags: MetadataTag[]): MetadataEditDraft {
     make: findTagDisplayValue(tags, ['Make']),
     model: findTagDisplayValue(tags, ['Model']),
     lens: findTagDisplayValue(tags, ['LensModel', 'Lens']),
-    orientation: findTagDisplayValue(tags, ['Orientation']),
+    orientation: orientationCode(findTagDisplayValue(tags, ['Orientation'])),
     software: findTagDisplayValue(tags, ['Software']),
     comment: findTagDisplayValue(tags, ['Comment', 'UserComment']),
     gpsLatitude: extractCoordinate(findTagDisplayValue(tags, ['GPSLatitude']), findTagDisplayValue(tags, ['GPSLatitudeRef'])),
@@ -319,7 +330,8 @@ export function buildCommonMetadataEntries(
   addIfChanged('make', ['Make']);
   addIfChanged('model', ['Model']);
   addIfChanged('lens', ['LensModel']);
-  addIfChanged('orientation', ['Orientation']);
+  // 数值模式跳过 ExifTool 对方向描述的反向解析，空值仍按删除处理。
+  addIfChanged('orientation', ['Orientation#'], Number);
   addIfChanged('software', ['Software']);
   addIfChanged('comment', ['Comment', 'UserComment']);
 

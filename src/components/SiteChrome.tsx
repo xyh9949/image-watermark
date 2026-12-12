@@ -6,6 +6,7 @@ import { Button, Modal, Tag, Tooltip } from 'antd';
 import { Github, Globe2, ShieldCheck, Stamp } from 'lucide-react';
 import { APP_VERSION, GITHUB_URL } from '@/app/lib/site';
 import { getCopy, getHtmlLang, getLanguageHref, getLocaleFromPathname } from '@/app/lib/i18n';
+import { hasLocalFiles } from '@/app/lib/stores/toolSession';
 import { TopNavigation } from './TopNavigation';
 
 export function SiteChrome({ children }: { children: React.ReactNode }) {
@@ -30,7 +31,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
             onClick={(event) => {
               // 两种语言使用独立静态根布局；跨语言刷新前提醒用户保留本地文件。
               if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-              if (!document.querySelector('[data-local-files="true"]')) return;
+              if (!hasLocalFiles()) return;
               event.preventDefault();
               modal.confirm({
                 title: copy.languageAria,

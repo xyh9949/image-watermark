@@ -337,6 +337,14 @@ async function metadata(page, compressed) {
   await text(page, 'GPSLatitude').waitFor();
 }
 
+async function animatedWebp() {
+  const animated = await sharp(Buffer.alloc(32 * 64 * 3, 200), { raw: { width: 32, height: 64, channels: 3, pageHeight: 32 } })
+    .composite([{ input: await image(16, 16, '#1256ff').png().toBuffer(), top: 0, left: 0 }])
+    .webp({ delay: [100, 200] }).toBuffer();
+  assert.equal((await sharp(animated).metadata()).pages, 2);
+  return animated;
+}
+
 async function conversion(page) {
   const svg = {
     name: 'sample.svg', mimeType: 'image/svg+xml',
@@ -396,10 +404,7 @@ async function conversion(page) {
     input = { name: 'roundtrip.' + type.toLowerCase(), mimeType: 'image/' + type.toLowerCase(), buffer };
   }
   await button(page, 'Clear').click();
-  const animated = await sharp(Buffer.alloc(32 * 64 * 3, 200), { raw: { width: 32, height: 64, channels: 3, pageHeight: 32 } })
-    .composite([{ input: await image(16, 16, '#1256ff').png().toBuffer(), top: 0, left: 0 }])
-    .webp({ delay: [100, 200] }).toBuffer();
-  assert.equal((await sharp(animated).metadata()).pages, 2);
+  const animated = await animatedWebp();
   await page.locator('#tool-upload-input').setInputFiles([
     { name: 'animated.webp', mimeType: 'image/webp', buffer: animated },
     { name: 'broken.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('invalid') },
@@ -423,6 +428,98 @@ async function conversion(page) {
   assert.ok(await page.locator('.tool-navigation .ant-menu-item').evaluateAll(items => items.every(item =>
     item.scrollWidth <= item.clientWidth && item.querySelector('a').offsetWidth <= item.clientWidth)));
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+}
+
+async function sessionAndDrafts(page) {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  async function switchTo(name, path) {
+    await page.locator('.tool-navigation').getByRole('link', { name, exact: true }).click();
+    await page.waitForURL('**/en/' + path);
+    await page.locator('.tool-workspace').waitFor();
+  }
+  await upload(page, '/en/metadata', photo);
+  await text(page, 'GPSLatitude').waitFor();
+  const title = page.locator('.tool-control-body').getByLabel('Title', { exact: true });
+  const artist = page.getByLabel('IFD0:Artist', { exact: true });
+  await title.fill('Unapplied title');
+  await artist.fill('New author');
+  await switchTo('Compress', 'compress');
+  // 即使当前页为空，切换语言也必须保护其他工具中尚未下载的结果和草稿。
+  await page.locator('.site-language').click();
+  await page.getByRole('dialog').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.locator('#tool-upload-input').setInputFiles([photo, small]);
+  await button(page, 'Start compression (2 files)').click();
+  const all = button(page, 'Download all');
+  await all.waitFor();
+  await switchTo('Convert', 'convert');
+  await page.locator('#tool-upload-input').setInputFiles(small);
+  await page.locator('.ant-segmented').getByText('WebP', { exact: true }).click();
+  await button(page, 'Convert images').click();
+  await button(page, 'Download image').waitFor();
+  await switchTo('Compress', 'compress');
+  await all.waitFor();
+  // MIME 不明确时允许导入，仍要走解码校验，不能把未处理文件计入“下载全部”。
+  await page.locator('#tool-upload-input').setInputFiles({ ...photo, name: 'third.jpg', mimeType: 'application/octet-stream' });
+  await button(page, 'Download completed (2/3)').waitFor();
+  assert.equal(await all.count(), 0);
+  await button(page, 'Continue compression (1 left)').click();
+  const zip = unzipSync(await download(page, all));
+  assert.deepEqual(Object.keys(zip), ['01_location.jpg', '02_same.png', '03_third.jpg']);
+  assert.equal((await sharp(zip['03_third.jpg']).metadata()).format, 'jpeg');
+  await switchTo('Convert', 'convert');
+  const converted = await download(page, button(page, 'Download image'));
+  assert.equal((await sharp(converted).metadata()).format, 'webp');
+
+  await switchTo('Metadata', 'metadata');
+  assert.equal(await title.inputValue(), 'Unapplied title');
+  await button(page, 'Clear all metadata').click();
+  await text(page, 'Apply or discard pending changes to location.jpg before clearing metadata.').waitFor();
+  assert.equal(await title.inputValue(), 'Unapplied title');
+  await button(page, 'Clear GPS').click();
+  await text(page, 'GPS removed. Apply the remaining draft edits before downloading.').waitFor();
+  assert.equal(await text(page, 'GPSLatitude').count(), 0);
+  assert.equal(await title.inputValue(), 'Unapplied title');
+  assert.equal(await artist.inputValue(), 'New author');
+  const save = button(page, 'Download current file');
+  assert.ok(await save.isDisabled());
+  await text(page, 'Capture details').click();
+  await page.locator('#metadata-orientation').click();
+  await text(page, '6 · 90° clockwise').click();
+  await button(page, 'Apply changes').click();
+  const changed = await download(page, save);
+  assert.equal((await sharp(changed).metadata()).orientation, 6);
+  assert.ok(changed.includes('Unapplied title') && changed.includes('New author'));
+  await page.getByLabel('IFD0:Orientation', { exact: true }).fill('3');
+  await button(page, 'Apply changes').click();
+  assert.equal((await sharp(await download(page, save)).metadata()).orientation, 3);
+
+  // 模拟普通表单键名与回读的分组键名不一致，含文件中尚不存在的标签。
+  await page.evaluate(() => { window.partialWrite = true; });
+  const author = page.locator('.tool-control-body').getByLabel('Author', { exact: true });
+  await author.fill('Not written');
+  await button(page, 'Apply changes').click();
+  await text(page, 'Some fields were not written: Artist, LensModel').waitFor();
+  assert.equal(await author.getAttribute('aria-invalid'), 'true');
+  assert.equal(await artist.getAttribute('aria-invalid'), 'true');
+  assert.equal(await author.inputValue(), 'New author');
+}
+
+async function watermarkGuards(page) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await upload(page, '/en', []);
+  const input = page.locator('.upload-empty input[type=file]').first();
+  await input.setInputFiles(await png('tiny.png', 8, 8, '#224488'));
+  await page.locator('.tool-status').getByText(/tiny\.png.*10 and 8000/).waitFor();
+  assert.ok(!await page.locator('#tool-files').isVisible());
+  await input.setInputFiles({ name: 'motion.webp', mimeType: 'image/webp', buffer: await animatedWebp() });
+  await page.locator('.tool-status').getByText(/motion\.webp.*Animated image skipped/).waitFor();
+  assert.equal(await button(page, 'Export image').count(), 0);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await input.setInputFiles([small, { ...small, name: 'two-{index}-$&.png' }]);
+  const batch = await download(page, button(page, 'Start processing (2 images)'));
+  assert.deepEqual(Object.keys(unzipSync(batch)), ['watermarked-same.png', 'watermarked-two-{index}-$&.png']);
 }
 
 async function mobile(page) {
@@ -467,6 +564,12 @@ try {
     }
     window.Worker = class extends Worker {
       postMessage(request, options) {
+        if (request.action === 'writeMetadataEntries' && window.partialWrite) {
+          const failedTags = ['Artist', 'LensModel'].map(key => ({ key, error: 'Simulated failure' }));
+          const result = { success: true, file: request.file, failedTags };
+          this.dispatchEvent(new MessageEvent('message', { data: { id: request.id, ok: true, data: result } }));
+          return;
+        }
         if (request.action === 'readMetadata') {
           const observe = ({ data }) => {
             if (data.id !== request.id) return;
@@ -497,6 +600,10 @@ try {
     console.log('Metadata: Worker, GPS removal, re-upload, partial ZIP and fallback passed');
     await conversion(page);
     console.log('Conversion: SVG pixels, HEIC, JPG background, alpha round trips, mixed batch, ZIP and navigation passed');
+    await sessionAndDrafts(page);
+    console.log('Sessions: retained queues, generic MIME, ZIP coverage, drafts, EXIF orientation and write errors passed');
+    await watermarkGuards(page);
+    console.log('Watermark: mobile validation, animation protection and literal filenames passed');
     await mobile(page);
     console.log('Mobile: Chinese language prompt, small icon, compression and metadata removal passed');
     assert.deepEqual(errors, []);

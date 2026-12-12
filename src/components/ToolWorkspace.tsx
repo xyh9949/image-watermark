@@ -7,7 +7,7 @@ import { getCopy, type Locale } from '@/app/lib/i18n';
 
 interface ToolPanel { id: string; label: string; content: ReactNode; }
 
-// 三页共用固定三栏；手机仅折叠文件区，预览和设置保持挂载，草稿不会丢失。
+// 各工具共用固定三栏；手机仅折叠文件区，预览和设置保持挂载，草稿不会丢失。
 export function ToolWorkspace({ title, fileCount, locale, busy = false, status, panels }: {
   title: string; fileCount: number; locale: Locale; busy?: boolean; status?: ReactNode;
   panels: [ToolPanel, ToolPanel, ToolPanel];
@@ -32,7 +32,7 @@ export function ToolWorkspace({ title, fileCount, locale, busy = false, status, 
   }, []);
 
   return (
-    <section ref={root} className="tool-workspace" aria-label={title} data-local-files={fileCount > 0 || undefined}>
+    <section ref={root} className="tool-workspace" aria-label={title}>
       <div className="tool-toolbar">
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
           <h2 className="text-base font-semibold lg:text-lg">{title}</h2>

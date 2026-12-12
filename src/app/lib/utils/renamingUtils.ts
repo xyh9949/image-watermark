@@ -42,33 +42,17 @@ export function parseFileNameTemplate(
     const time = formatTime(now);
     const datetime = `${date}_${time}`;
 
-    let result = template;
-
-    // 替换 {name}
-    result = result.replace(/\{name\}/gi, originalName);
-
-    // 替换 {index:N} (带补零的序号)
-    result = result.replace(/\{index:(\d+)\}/gi, (_, digits) => {
-        const padLength = parseInt(digits, 10);
-        return String(index).padStart(padLength, '0');
+    // 仅解析模板本身，原名中的 $&、$$ 或 {index} 按原文保留；限制序号补零长度。
+    const result = template.replace(/\{(name|index(?::(\d+))?|date|time|datetime)\}/gi, (_, token: string, digits?: string) => {
+        switch (token.toLowerCase()) {
+            case 'name': return originalName;
+            case 'date': return date;
+            case 'time': return time;
+            case 'datetime': return datetime;
+            default: return String(index).padStart(Math.min(32, Number(digits ?? 0)), '0');
+        }
     });
-
-    // 替换 {index} (普通序号)
-    result = result.replace(/\{index\}/gi, String(index));
-
-    // 替换 {date}
-    result = result.replace(/\{date\}/gi, date);
-
-    // 替换 {time}
-    result = result.replace(/\{time\}/gi, time);
-
-    // 替换 {datetime}
-    result = result.replace(/\{datetime\}/gi, datetime);
-
-    // 清理非法字符（文件名不能包含的字符）
-    result = sanitizeFileName(result);
-
-    return result;
+    return sanitizeFileName(result);
 }
 
 /**

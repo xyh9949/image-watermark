@@ -1,5 +1,6 @@
 // 文件验证工具函数
 import { getCopy, type Locale } from '../i18n';
+import { hasAnimation } from './animation';
 import { formatFileSize } from './fileHelpers';
 
 export { formatFileSize };
@@ -52,6 +53,7 @@ async function validateFile(file: File, locale: Locale): Promise<ValidationResul
   }
   if (file.size > MAX_FILE_SIZE) return failure(labels.tooLarge(formatFileSize(MAX_FILE_SIZE)));
   try {
+    if (await hasAnimation(file)) return failure(labels.animated);
     const { width, height } = await getImageDimensions(file);
     if (Math.min(width, height) < MIN_IMAGE_DIMENSION || Math.max(width, height) > MAX_IMAGE_DIMENSION) {
       return failure(labels.invalidSize(MIN_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION));

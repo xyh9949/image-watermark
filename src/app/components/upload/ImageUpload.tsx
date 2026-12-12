@@ -7,10 +7,8 @@ import { LocalUpload } from '@/components/ui/local-upload';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   Upload,
-  AlertCircle,
   X,
   Plus
 } from 'lucide-react';
@@ -48,7 +46,7 @@ export function ImageUpload({
   const hasSelected = selectedImageIds.length > 0;
   const imageCount = images.length;
 
-  const { handleFilesUpload, validationErrors, validationWarnings, clearMessages, disabled, maxFiles } = upload;
+  const { handleFilesUpload, disabled, maxFiles } = upload;
   const labels = getCopy(locale).upload;
 
   // 移除选中的图片
@@ -121,53 +119,6 @@ export function ImageUpload({
 
         </div>
       </Card>
-
-      {/* 错误和警告信息 */}
-      {(validationErrors.length > 0 || validationWarnings.length > 0) && (
-        <div className="space-y-2">
-          {validationErrors.length > 0 && (
-            <Alert variant="destructive">
-              <AlertCircle className="h-4 w-4" />
-              <AlertDescription>
-                <div className="space-y-1">
-                  {validationErrors.map((error, index) => (
-                    <div key={index}>{error}</div>
-                  ))}
-                </div>
-              </AlertDescription>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="absolute top-2 right-2"
-                onClick={clearMessages}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </Alert>
-          )}
-
-          {validationWarnings.length > 0 && (
-            <Alert>
-              <AlertCircle className="h-4 w-4" />
-              <AlertDescription>
-                <div className="space-y-1">
-                  {validationWarnings.map((warning, index) => (
-                    <div key={index}>{warning}</div>
-                  ))}
-                </div>
-              </AlertDescription>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="absolute top-2 right-2"
-                onClick={clearMessages}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </Alert>
-          )}
-        </div>
-      )}
 
       {/* 图片列表 - 带内置滚动条，避免页面整体滚动 */}
       {hasAnyImages && (

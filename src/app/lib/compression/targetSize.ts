@@ -1,16 +1,5 @@
 import type { CodecResult, SizeTarget } from './imageCompression';
 
-// 只检查 IDAT 前的 PNG 块，不在像素数据中搜索文本，不把 APNG 压成静态首帧。
-export function isAnimatedPng(bytes: Uint8Array) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  for (let offset = 8; offset + 12 <= bytes.length; offset += view.getUint32(offset) + 12) {
-    const type = view.getUint32(offset + 4);
-    if (type === 0x6163544c) return true; // acTL
-    if (type === 0x49444154) return false; // IDAT
-  }
-  return true;
-}
-
 // 每个尺寸都从原始位图取样，避免在上一轮压缩的像素上反复重编码。
 function rasterize(image: ImageBitmap, scale: number) {
   const width = Math.max(1, Math.round(image.width * scale));

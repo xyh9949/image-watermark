@@ -28,9 +28,12 @@ Most quick image tools require uploads, accounts, or server-side processing. Ima
 
 Paste a supported image with Ctrl+V or Cmd+V in any of the four tools. Text fields retain their normal paste and undo behavior.
 
+Switching tools via the navigation bar keeps files, metadata drafts and completed results in the current tab's memory. Download results before refreshing, changing languages or closing the tab. Switching tools stops active compression and conversion jobs.
+
 ### Batch Watermark Tool
 
 - Add text watermarks, image watermarks, or full-screen tiled watermarks.
+- Animated sources are skipped with a warning instead of exporting a single frame.
 - Use nine-position presets or custom placement.
 - Tune opacity, rotation, size, stroke, shadow, and color.
 - Preview the result before exporting.
@@ -40,6 +43,7 @@ Paste a supported image with Ctrl+V or Cmd+V in any of the four tools. Text fiel
 ### Batch Compression Tool
 
 - Compress JPEG, PNG, WebP, and GIF files in the browser.
+- Append files and continue from the first unprocessed image. Partial downloads include completed results only.
 - Smart mode keeps the existing high, balanced, and high-compression quality presets.
 - Target size sets a maximum for each final file (1 KB = 1024 bytes). Choose a preset or enter a custom limit in KB. Files that miss the target are marked and excluded from downloads.
 - Compare the original and output with the draggable divider. The 100% view aligns both images to the original pixel grid.
@@ -62,6 +66,7 @@ JPEG and still WebP use MozJPEG and libwebp. OxiPNG optimizes PNG and APNG lossl
 - Edit common fields such as title, description, keywords, author, copyright, camera, lens, date, comments, and GPS.
 - Browse advanced EXIF, IPTC, XMP, ICC, PNG, WebP, File, System, and Composite tags.
 - Clear all metadata, GPS metadata, or selected fields.
+- Clearing GPS on one file keeps unrelated edits pending. Apply or discard conflicting drafts before clearing fields or starting a batch.
 - Batch clear metadata and download results as ZIP. The editor re-reads the output and excludes files that fail removal checks.
 
 File, System, ExifTool, and Composite fields are read-only. Other tags can be edited when supported by ExifTool and the target format; failed writes are reported in the UI. Clearing all metadata also removes orientation and color profiles, which may change how an image is displayed.

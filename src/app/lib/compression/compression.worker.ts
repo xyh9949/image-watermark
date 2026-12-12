@@ -1,4 +1,5 @@
 import type { CodecRequest, CodecResult } from './imageCompression';
+import { isAnimatedPng, isAnimatedWebp } from '../utils/animation';
 import { findTextRegions } from './textRegions';
 
 const jpegQuality = { high: 95, medium: 85, low: 72 };
@@ -25,7 +26,7 @@ async function encode({ file, quality, deepCompression, target }: CodecRequest):
     if (target && file.size <= target.bytes) return { kind: 'withinLimit' };
 
     // GIF 和动态 WebP 沿用原始帧，避免单帧 Canvas 编码丢失动画和时序。
-    if (gif || (webp && matches(header, 12, 'VP8X') && (header[20] & 0x02))) {
+    if (gif || (webp && isAnimatedWebp(header))) {
       return { kind: 'animation' };
     }
 
@@ -37,7 +38,7 @@ async function encode({ file, quality, deepCompression, target }: CodecRequest):
       const source = new Uint8Array(await file.arrayBuffer());
       const bytes = optimise(source, target ? 3 : pngEffort[quality], false, false);
       if (target && bytes.byteLength > target.bytes) {
-        const { isAnimatedPng, resizePng } = await import('./targetSize');
+        const { resizePng } = await import('./targetSize');
         if (file.type === 'image/apng' || isAnimatedPng(source)) return { kind: 'animation' };
         if (!target.allowResize) return { kind: 'oversize' };
         return await resizePng(image, Math.min(file.size, bytes.byteLength), target.bytes);
