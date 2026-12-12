@@ -1,4 +1,5 @@
 import type { AVIFModule } from '@jsquash/avif/codec/enc/avif_enc.js';
+import { layoutFor } from '../resize/geometry';
 import { isAnimatedPng, isAnimatedWebp } from '../utils/animation';
 import { fitsCanvas, outputTypes, type ConversionRequest, type ConversionResult, type ConversionSettings } from './formats';
 
@@ -61,23 +62,47 @@ async function convert({ file, bitmap, settings }: ConversionRequest): Promise<C
   const image = bitmap ?? await decode(file).catch(() => 'invalid' as const);
   if (typeof image === 'string') return { error: image };
   try {
-    const { width, height } = image;
-    if (!fitsCanvas(width, height)) return { error: 'large' };
+    const { width: sourceWidth, height: sourceHeight } = image;
+    if (!fitsCanvas(sourceWidth, sourceHeight)) return { error: 'large' };
+
+    // 预览只回传有界缩略图及已校正方向的原始像素尺寸，修改裁剪参数时无需重复解码。
+    if (!settings) {
+      const scale = Math.min(1, 1280 / Math.max(sourceWidth, sourceHeight));
+      const width = Math.max(1, Math.round(sourceWidth * scale));
+      const height = Math.max(1, Math.round(sourceHeight * scale));
+      const preview = new OffscreenCanvas(width, height);
+      const context = preview.getContext('2d');
+      if (!context) return { error: 'failed' };
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(image, 0, 0, width, height);
+      return { blob: await preview.convertToBlob(), width, height, sourceWidth, sourceHeight };
+    }
+
+    const options = settings.resize;
+    const box = options && layoutFor(sourceWidth, sourceHeight, options);
+    if (typeof box === 'string') return { error: box };
+    const { width, height } = box ?? image;
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' });
     if (!ctx) return { error: 'failed' };
-    // 只为不支持透明度的 JPG 铺底，其他目标保留 alpha。按像素重编码，不复制源文件的 EXIF。
-    if (settings.format === 'JPG') {
+    if (box) {
+      const { drawResized } = await import('../resize/render');
+      await drawResized(ctx, image, box);
+    } else {
+      ctx.drawImage(image, 0, 0);
+    }
+    // putImageData 会覆盖目标 alpha，因此最后从像素背后铺底；透明输出不复制源文件元数据。
+    if (settings.format === 'JPG' || (options?.sizing === 'box' && options.mode === 'pad' && !options.transparent)) {
+      ctx.globalCompositeOperation = 'destination-over';
       ctx.fillStyle = settings.background;
       ctx.fillRect(0, 0, width, height);
     }
-    ctx.drawImage(image, 0, 0);
     const type = outputTypes[settings.format];
     const blob = settings.format === 'PNG'
       ? await canvas.convertToBlob({ type })
       : new Blob([await encode(ctx.getImageData(0, 0, width, height), settings)], { type });
     if (!blob.size || blob.type !== type) return { error: 'failed' };
-    return { blob, width, height };
+    return { blob, width, height, sourceWidth, sourceHeight };
   } finally {
     image.close();
   }

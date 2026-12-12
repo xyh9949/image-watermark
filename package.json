@@ -1,8 +1,8 @@
 {
   "name": "image-watermark",
-  "version": "1.8.1",
+  "version": "1.9.0",
   "private": true,
-  "description": "Browser-based image toolkit for batch watermarking, compression, format conversion, and EXIF metadata editing.",
+  "description": "Browser-based image toolkit for batch watermarking, compression, format conversion, resizing, cropping, padding, and EXIF metadata editing.",
   "keywords": [
     "watermark",
     "image-processing",
@@ -44,6 +44,7 @@
     "@jsquash/avif": "2.1.1",
     "@jsquash/jpeg": "1.6.0",
     "@jsquash/oxipng": "2.3.0",
+    "@jsquash/resize": "2.1.1",
     "@jsquash/webp": "1.5.0",
     "@uswriting/exiftool": "^1.0.9",
     "antd": "^6.6.6",

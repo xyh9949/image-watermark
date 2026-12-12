@@ -36,6 +36,10 @@ interface ToolSession {
   conversionItems: ConversionItem[];
   conversionActive: string;
   conversionSettings: ConversionSettings;
+  resizeItems: ConversionItem[];
+  resizeActive: string;
+  resizeSettings: ConversionSettings;
+  resizeTemplate: string;
   metadataFiles: MetadataFileState[];
   metadataActive: string | null;
   metadataSelected: string[];
@@ -51,6 +55,16 @@ const useSession = create<ToolSession>(() => ({
   conversionItems: [],
   conversionActive: '',
   conversionSettings: { format: 'JPG', quality: 85, background: '#ffffff', svgWidth: null },
+  resizeItems: [],
+  resizeActive: '',
+  resizeTemplate: 'resized-{name}',
+  resizeSettings: {
+    format: 'PNG', quality: 88, background: '#ffffff', svgWidth: null,
+    resize: {
+      sizing: 'box', mode: 'fit', width: 800, height: 800, percent: 50,
+      ratioWidth: 1, ratioHeight: 1, lockedRatio: null, anchor: 4, enlarge: false, transparent: true,
+    },
+  },
   metadataFiles: [],
   metadataActive: null,
   metadataSelected: [],
@@ -68,6 +82,6 @@ export function useSessionField<K extends keyof ToolSession>(key: K) {
 }
 
 export function hasLocalFiles() {
-  const { compressionFiles, conversionItems, metadataFiles } = useSession.getState();
-  return Boolean(compressionFiles.length || conversionItems.length || metadataFiles.length || useImageStore.getState().images.length);
+  const { compressionFiles, conversionItems, resizeItems, metadataFiles } = useSession.getState();
+  return Boolean(compressionFiles.length || conversionItems.length || resizeItems.length || metadataFiles.length || useImageStore.getState().images.length);
 }

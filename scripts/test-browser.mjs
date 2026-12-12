@@ -345,6 +345,103 @@ async function animatedWebp() {
   return animated;
 }
 
+async function resize(page) {
+  // 三色条可区分左、中、右取景；补边还要验证透明度与纵向位置。
+  const stripes = {
+    name: 'color.png', mimeType: 'image/png',
+    buffer: await image(300, 100, '#ee2222').composite([
+      { input: await image(100, 100, '#22ee22').png().toBuffer(), left: 100, top: 0 },
+      { input: await image(100, 100, '#2222ee').png().toBuffer(), left: 200, top: 0 },
+    ]).png().toBuffer(),
+  };
+  const field = name => page.getByRole('spinbutton', { name, exact: true });
+  const set = async (name, n) => {
+    await field(name).fill(String(n));
+    await field(name).blur();
+  };
+  const choose = async (label, value) => {
+    await page.getByRole('combobox', { name: label, exact: true }).click();
+    await page.locator('.ant-select-item-option-content:visible').filter({ hasText: value }).click();
+  };
+  const segment = name => page.locator('.ant-segmented').getByText(name, { exact: true }).click();
+  const pixel = (buffer, left, top) => sharp(buffer).ensureAlpha().extract({ left, top, width: 1, height: 1 }).raw().toBuffer();
+  const start = button(page, 'Resize images');
+  const run = async (width, height) => {
+    await start.click();
+    const buffer = await download(page, button(page, 'Download image'));
+    const meta = await sharp(buffer).metadata();
+    assert.deepEqual([meta.width, meta.height], [width, height]);
+    return buffer;
+  };
+
+  await upload(page, '/en/resize', stripes);
+  assert.equal(await page.locator('.site-language').getAttribute('href'), '/resize');
+  await page.locator('.resize-frame img').waitFor();
+  await run(300, 100);
+  await button(page, 'Lock aspect ratio').click();
+  assert.equal(await button(page, 'Download image').count(), 1);
+  await set('Width', 400);
+  assert.equal(await field('Height').inputValue(), '400');
+  await button(page, 'Unlock aspect ratio').click();
+  await segment('Crop');
+  await text(page, 'Image too small. Allow enlargement or reduce the target size.').waitFor();
+  await set('Width', 16385);
+  assert.ok(await start.isDisabled());
+  await set('Width', 60);
+  await set('Height', 60);
+  await button(page, 'Middle right').click();
+  const crop = await run(60, 60);
+  assert.ok((await pixel(crop, 30, 30))[2] > 220);
+  await segment('Original');
+  await page.waitForFunction(() => document.querySelector('.resize-frame img')?.naturalWidth === 300);
+  await segment('Preview');
+  await page.waitForFunction(() => document.querySelector('.resize-frame img')?.naturalWidth === 60);
+  await segment('Pad');
+  await button(page, 'Bottom center').click();
+  const pad = await run(60, 60);
+  assert.equal((await pixel(pad, 30, 30))[3], 0);
+  assert.ok((await pixel(pad, 30, 50))[1] > 220);
+  await page.getByRole('switch', { name: 'Transparent padding' }).click();
+  assert.deepEqual([...await pixel(await run(60, 60), 5, 5)], [255, 255, 255, 255]);
+  await segment('Fit');
+  await run(60, 20);
+  await choose('Resize by', 'Crop by ratio');
+  await segment('4:3');
+  await run(133, 100);
+  await choose('Resize by', 'Short edge');
+  await set('Short edge', 30);
+  await run(90, 30);
+  await choose('Resize by', 'Percentage');
+  await set('Percentage', 150);
+  assert.ok(await start.isDisabled());
+  await page.getByRole('switch', { name: 'Allow enlargement' }).click();
+  await run(450, 150);
+
+  // 批量按各自原始尺寸计算，改名不重编码，ZIP 内的同名文件不能覆盖。
+  await segment('50%');
+  await page.locator('#tool-upload-input').setInputFiles(await png('color.png', 80, 160, '#333333'));
+  await start.click();
+  const zip = button(page, 'Download ZIP (2)');
+  const outputs = unzipSync(await download(page, zip));
+  assert.deepEqual(Object.keys(outputs), ['resized-color.png', 'resized-color_2.png']);
+  for (const [i, bytes] of Object.values(outputs).entries()) {
+    const meta = await sharp(bytes).metadata();
+    assert.deepEqual([meta.width, meta.height], i === 0 ? [150, 50] : [40, 80]);
+  }
+  await page.locator('#resize-template').fill('item-{index:03}');
+  assert.deepEqual(Object.keys(unzipSync(await download(page, zip))), ['item-001.png', 'item-002.png']);
+
+  // 同语言导航保留结果，不能把尺寸调整的队列带到格式转换页。
+  const nav = page.locator('.tool-navigation');
+  await nav.getByRole('link', { name: 'Convert', exact: true }).click();
+  await page.waitForURL('**/en/convert');
+  await button(page, 'Convert images').waitFor();
+  assert.equal(await page.locator('.tool-file-row').count(), 0);
+  await nav.getByRole('link', { name: 'Resize', exact: true }).click();
+  await page.waitForURL('**/en/resize');
+  await zip.waitFor();
+  assert.equal(await page.locator('#resize-template').inputValue(), 'item-{index:03}');
+}
 async function conversion(page) {
   const svg = {
     name: 'sample.svg', mimeType: 'image/svg+xml',
@@ -424,7 +521,7 @@ async function conversion(page) {
   await text(page, 'Animated files are not supported. Choose a still image.').waitFor();
   assert.equal(await single.count(), 0);
   await page.setViewportSize({ width: 320, height: 800 });
-  assert.equal(await page.locator('.tool-navigation a').count(), 4);
+  assert.equal(await page.locator('.tool-navigation a').count(), 5);
   assert.ok(await page.locator('.tool-navigation .ant-menu-item').evaluateAll(items => items.every(item =>
     item.scrollWidth <= item.clientWidth && item.querySelector('a').offsetWidth <= item.clientWidth)));
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
@@ -540,6 +637,12 @@ async function mobile(page) {
   assert.equal(await page.locator('.site-language').getAttribute('href'), '/en/convert');
   await button(page, '开始转换').click();
   assert.equal((await sharp(await download(page, button(page, '下载图片'))).metadata()).format, 'jpeg');
+  await upload(page, '/resize', small);
+  assert.equal(await page.locator('.site-language').getAttribute('href'), '/en/resize');
+  await button(page, '开始处理').click();
+  const resized = await sharp(await download(page, button(page, '下载图片'))).metadata();
+  assert.deepEqual([resized.format, resized.width, resized.height], ['png', 640, 480]);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await upload(page, '/metadata', photo);
   await text(page, 'GPSLatitude').waitFor();
   await button(page, '清除全部元数据').click();
@@ -598,6 +701,8 @@ try {
     console.log('Target size: byte limits, resizing, transparency, animation protection, ZIP and slider passed');
     await metadata(page, compressed);
     console.log('Metadata: Worker, GPS removal, re-upload, partial ZIP and fallback passed');
+    await resize(page);
+    console.log('Resize: actual dimensions, crop anchors, padding pixels, ratio, enlargement, template and ZIP passed');
     await conversion(page);
     console.log('Conversion: SVG pixels, HEIC, JPG background, alpha round trips, mixed batch, ZIP and navigation passed');
     await sessionAndDrafts(page);
@@ -605,7 +710,7 @@ try {
     await watermarkGuards(page);
     console.log('Watermark: mobile validation, animation protection and literal filenames passed');
     await mobile(page);
-    console.log('Mobile: Chinese language prompt, small icon, compression and metadata removal passed');
+    console.log('Mobile: Chinese language prompt, small icon, compression, conversion, resize and metadata removal passed');
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error(error, errors, (await page.locator('body').innerText()).slice(0, 500));

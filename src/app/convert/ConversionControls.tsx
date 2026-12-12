@@ -13,14 +13,17 @@ interface Props {
 
 export function ConversionControls({ locale, settings, disabled, hasSvg, invalidWidth, onChange }: Props) {
   const copy = getCopy(locale).convert;
-  const { format, background, quality, svgWidth } = settings;
+  const { format, background, quality, svgWidth, resize } = settings;
+  const padding = resize?.sizing === 'box' && resize.mode === 'pad';
+  const needsColor = format === 'JPG' || (padding && !resize.transparent);
+  const backgroundLabel = padding ? getCopy(locale).resize.fill : copy.background;
 
-  return <div className="tool-control-body space-y-6 text-sm">
+  return <>
     <div className="space-y-3">
       <div id="output-format" className="font-medium">{copy.output}</div>
       <Segmented<OutputFormat> block disabled={disabled} aria-labelledby="output-format" value={format}
         options={Object.keys(outputTypes) as OutputFormat[]} onChange={format => onChange({ format })} />
-      {format !== 'JPG' && <p className="text-xs text-muted-foreground">
+      {!needsColor && <p className="text-xs text-muted-foreground">
         {format === 'PNG' ? copy.lossless + ' · ' : ''}{copy.alpha}
       </p>}
     </div>
@@ -33,10 +36,10 @@ export function ConversionControls({ locale, settings, disabled, hasSvg, invalid
       <Slider min={1} max={100} disabled={disabled} value={quality} ariaLabelForHandle={copy.quality}
         onChange={quality => onChange({ quality })} />
     </div>}
-    {format === 'JPG' && <div className="flex items-center justify-between gap-2">
-      <span className="font-medium">{copy.background}</span>
+    {needsColor && <div className="flex items-center justify-between gap-2">
+      <span className="font-medium">{backgroundLabel}</span>
       <ColorPicker disabledAlpha disabled={disabled} format="hex" showText value={background}
-        presets={[{ label: copy.background, colors: ['#ffffff', '#f5f5f5', '#000000', '#1677ff'] }]}
+        presets={[{ label: backgroundLabel, colors: ['#ffffff', '#f5f5f5', '#000000', '#1677ff'] }]}
         onChange={color => onChange({ background: color.toHexString() })} />
     </div>}
     {hasSvg && <div className="space-y-2">
@@ -47,5 +50,5 @@ export function ConversionControls({ locale, settings, disabled, hasSvg, invalid
         {invalidWidth ? copy.invalidWidth : copy.ratio}
       </p>
     </div>}
-  </div>;
+  </>;
 }

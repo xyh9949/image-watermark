@@ -7,7 +7,7 @@ const packageJson = JSON.parse(readFileSync(path.join(root, 'package.json'), 'ut
 const version = packageJson.version;
 const siteUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://iw.vidocat.com').replace(/\/$/, '');
 
-const htmlPages = ['', '/en'].flatMap(prefix => ['', '/compress', '/convert', '/metadata'].map(tool => {
+const htmlPages = ['', '/en'].flatMap(prefix => ['', '/compress', '/convert', '/resize', '/metadata'].map(tool => {
   const route = prefix + tool;
   return {
     route: route || '/',

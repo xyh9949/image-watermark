@@ -1,3 +1,4 @@
+import { resizeCopy } from './resize/copy';
 import { conversionCopy } from './conversion/copy';
 import type { WatermarkPosition } from '@/app/types';
 
@@ -14,6 +15,8 @@ export function getHtmlLang(locale: Locale) {
 }
 
 export function getLanguageHref(pathname: string) {
+  if (pathname.startsWith('/en/resize')) return '/resize';
+  if (pathname.startsWith('/resize')) return '/en/resize';
   if (pathname.startsWith('/en/convert')) return '/convert';
   if (pathname.startsWith('/convert')) return '/en/convert';
   if (pathname.startsWith('/en/metadata')) return '/metadata';
@@ -27,6 +30,7 @@ export function getLanguageHref(pathname: string) {
 export const appCopy = {
   zh: {
     convert: conversionCopy.zh,
+    resize: resizeCopy.zh,
     workspace: {
       navigation: '图片工具', local: '本地处理', files: '图片', addFiles: '添加图片',
       fileCount: (count: number) => `${count} 张图片`,
@@ -51,6 +55,7 @@ export const appCopy = {
       watermark: '水印工具',
       compress: '压缩工具',
       convert: '格式转换',
+      resize: '调整尺寸',
       metadata: '元数据',
     },
     home: {
@@ -558,6 +563,7 @@ export const appCopy = {
   },
   en: {
     convert: conversionCopy.en,
+    resize: resizeCopy.en,
     workspace: {
       navigation: 'Image tools', local: 'Local processing', files: 'Images', addFiles: 'Add images',
       fileCount: (count: number) => `${count} ${count === 1 ? 'image' : 'images'}`,
@@ -582,6 +588,7 @@ export const appCopy = {
       watermark: 'Watermark',
       compress: 'Compress',
       convert: 'Convert',
+      resize: 'Resize',
       metadata: 'Metadata',
     },
     home: {

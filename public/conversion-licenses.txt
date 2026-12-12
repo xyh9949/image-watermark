@@ -1,5 +1,8 @@
 Image format conversion - third-party components
 
+@jsquash/resize 2.1.1 (Apache-2.0; see /compression-licenses.txt)
+https://github.com/jamsinclair/jSquash/tree/main/packages/resize
+
 @jsquash/avif 2.1.1 (Apache-2.0; see /compression-licenses.txt)
 https://github.com/jamsinclair/jSquash/tree/main/packages/avif
 libavif: https://github.com/AOMediaCodec/libavif/blob/v1.0.1/LICENSE

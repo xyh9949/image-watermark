@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.0 - 2026-12-12
+
+- Add a local batch resizer in Chinese and English with proportional scaling, pixel or ratio cropping and transparent or colored padding.
+- Preview the output with nine placement anchors, size presets, aspect ratio locking and opt-in enlargement. Export named files individually or in a ZIP.
+
 ## 1.8.1 - 2026-12-12
 
 - Keep files, drafts and completed outputs in memory when switching tools in the same language. Warn before clearing the session on a language change.

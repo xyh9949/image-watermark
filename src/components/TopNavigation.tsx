@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowLeftRight, Minimize2, Stamp, Tags } from 'lucide-react';
+import { ArrowLeftRight, Scaling, Minimize2, Stamp, Tags } from 'lucide-react';
 import { Menu } from 'antd';
 import { getCopy, getLocaleFromPathname } from '@/app/lib/i18n';
 
@@ -15,6 +15,7 @@ export function TopNavigation() {
     { href: prefix || '/', label: copy.watermark, icon: Stamp },
     { href: `${prefix}/compress`, label: copy.compress, icon: Minimize2 },
     { href: `${prefix}/convert`, label: copy.convert, icon: ArrowLeftRight },
+    { href: `${prefix}/resize`, label: copy.resize, icon: Scaling },
     { href: `${prefix}/metadata`, label: copy.metadata, icon: Tags },
   ];
   return (

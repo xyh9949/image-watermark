@@ -47,10 +47,11 @@ export function createConverter(signal: AbortSignal) {
   };
   signal.addEventListener('abort', dispose, { once: true });
 
-  return async (file: File, settings: ConversionSettings): Promise<ConversionResult> => {
+  // 省略设置时只生成用于实时预览的缩略图，不执行目标编码。
+  return async (file: File, settings?: ConversionSettings): Promise<ConversionResult> => {
     let bitmap: ImageBitmap | undefined;
     if (isSvg(file)) {
-      const raster = await rasterizeSvg(file, settings.svgWidth).catch(() => 'invalid' as const);
+      const raster = await rasterizeSvg(file, settings?.svgWidth ?? null).catch(() => 'invalid' as const);
       if (typeof raster === 'string') return { error: raster };
       bitmap = raster;
     }

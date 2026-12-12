@@ -2,7 +2,7 @@ import { Disclosure } from '@/components/ui/disclosure';
 import { getCopy, type Locale } from '@/app/lib/i18n';
 import { GITHUB_URL, SITE_URL } from '@/app/lib/site';
 
-export type ToolKind = 'watermark' | 'compress' | 'convert' | 'metadata';
+export type ToolKind = 'watermark' | 'compress' | 'convert' | 'resize' | 'metadata';
 
 function getToolRoutePath(tool: ToolKind, locale: Locale): string {
   const prefix = locale === 'en' ? '/en' : '';

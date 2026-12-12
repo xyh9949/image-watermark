@@ -1,3 +1,5 @@
+import type { ResizeOptions } from '../resize/geometry';
+
 export const outputTypes = { JPG: 'image/jpeg', PNG: 'image/png', WebP: 'image/webp', AVIF: 'image/avif' };
 export type OutputFormat = keyof typeof outputTypes;
 export const accept = '.jpg,.jpeg,.png,.webp,.avif,.heic,.heif,.svg,image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,image/svg+xml';
@@ -7,12 +9,13 @@ export interface ConversionSettings {
   quality: number;
   background: string;
   svgWidth: number | null;
+  resize?: ResizeOptions;
 }
 
 export type ConversionResult =
-  | { blob: Blob; width: number; height: number }
-  | { error: 'invalid' | 'large' | 'animation' | 'failed' };
-export interface ConversionRequest { file: File; settings: ConversionSettings; bitmap?: ImageBitmap }
+  | { blob: Blob; width: number; height: number; sourceWidth: number; sourceHeight: number }
+  | { error: 'invalid' | 'large' | 'animation' | 'failed' | 'small' | 'dimensions' };
+export interface ConversionRequest { file: File; settings?: ConversionSettings; bitmap?: ImageBitmap }
 
 export function isSvg(file: File) {
   return file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
