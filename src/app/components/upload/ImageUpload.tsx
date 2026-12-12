@@ -41,7 +41,6 @@ export function ImageUpload({
   const uploadProgress = useImageStore((s) => s.uploadProgress);
   const removeImage = useImageStore((s) => s.removeImage);
   const removeImages = useImageStore((s) => s.removeImages);
-  const selectImage = useImageStore((s) => s.selectImage);
   const selectImages = useImageStore((s) => s.selectImages);
   const clearSelection = useImageStore((s) => s.clearSelection);
   const setCurrentImage = useImageStore((s) => s.setCurrentImage);
@@ -184,6 +183,7 @@ export function ImageUpload({
                   variant="ghost"
                   size="icon"
                   title={labels.deleteSelected}
+                  disabled={disabled}
                   aria-label={labels.deleteSelected}
                   onClick={handleRemoveSelected}
                 >
@@ -195,15 +195,11 @@ export function ImageUpload({
 
           {/* 文件预览列表 - 内置滚动区域 */}
           <div className="flex-1 overflow-y-auto py-2">
-            {/* {{ Shrimp-X: Modify - 修复图片切换问题，点击图片时同时选择和设置为当前图片. Approval: Cunzhi(ID:timestamp). }} */}
             <FilePreviewList
               images={images}
+              disabled={disabled}
               selectedIds={selectedImageIds}
               showProgress={isUploading}
-              onSelect={(imageId) => {
-                selectImage(imageId);
-                setCurrentImage(imageId); // 同时设置为当前图片
-              }}
               onSelectMultiple={selectImages}
               onRemove={removeImage}
               onPreview={setCurrentImage}

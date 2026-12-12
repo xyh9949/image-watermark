@@ -21,7 +21,8 @@ import {
   createDefaultProportions,
 } from '../canvas/proportionUtils';
 
-const MAX_HISTORY_LENGTH = 20;
+// 20 次撤销需要保留当前状态和此前的 20 个快照。
+const MAX_HISTORY_LENGTH = 21;
 
 // 默认文字水印样式
 const defaultTextStyle: TextWatermarkStyle = {
@@ -115,7 +116,7 @@ function sanitizeConfigForPersistence(config: WatermarkConfig): WatermarkConfig 
     ...config,
     type: config.type === 'image' ? 'text' : config.type,
     imageStyle: config.imageStyle
-      ? { ...config.imageStyle, imageUrl: '' }
+      ? { ...config.imageStyle, imageUrl: '', sourceFile: undefined }
       : undefined,
     fullscreenStyle: config.fullscreenStyle
       ? {
@@ -131,13 +132,20 @@ function sanitizeConfigForPersistence(config: WatermarkConfig): WatermarkConfig 
  * 统一记录状态快照，保证撤销/重做索引一致且有上限约束。
  */
 function commitConfigChange(
-  state: Pick<WatermarkState, 'currentConfig' | 'history' | 'historyIndex'>,
-  nextConfig: WatermarkConfig
+  state: WatermarkState,
+  nextConfig: WatermarkConfig,
+  section?: string,
+  updates?: object,
 ) {
-  const baseHistory =
-    state.history.length === 0
-      ? [state.currentConfig]
-      : state.history.slice(0, state.historyIndex + 1);
+  // 连续输入和滑块拖动合并；模式切换、上传、移除以及撤销后的新分支始终独立。
+  const entries = Object.entries(updates ?? {});
+  const [field, value] = entries[0] ?? [];
+  const mergeKey = entries.length === 1 && (typeof value === 'number' || ['content', 'color', 'stroke'].includes(field))
+    ? `${section}.${field}` : undefined;
+  const merge = mergeKey && state.lastEdit === mergeKey &&
+    state.historyIndex === state.history.length - 1 &&
+    nextConfig.updatedAt.getTime() - state.currentConfig.updatedAt.getTime() < 650;
+  const baseHistory = state.history.slice(0, state.historyIndex + (merge ? 0 : 1));
   const appended = [...baseHistory, nextConfig];
   const trimmed =
     appended.length > MAX_HISTORY_LENGTH
@@ -147,6 +155,7 @@ function commitConfigChange(
   return {
     currentConfig: nextConfig,
     history: trimmed,
+    lastEdit: mergeKey,
     historyIndex: trimmed.length - 1,
     isDirty: true,
   };
@@ -160,6 +169,7 @@ export interface WatermarkState {
   // 历史配置（用于撤销/重做）
   history: WatermarkConfig[];
   historyIndex: number;
+  lastEdit?: string;
 
   // UI状态
   isPreviewMode: boolean;
@@ -239,7 +249,7 @@ export const useWatermarkStore = create<WatermarkState>()(
                 ...updates,
               },
               updatedAt: getNow(),
-            })
+            }, 'textStyle', updates)
           );
         },
 
@@ -254,7 +264,7 @@ export const useWatermarkStore = create<WatermarkState>()(
                 ...updates,
               },
               updatedAt: getNow(),
-            })
+            }, 'imageStyle', updates)
           );
         },
 
@@ -269,7 +279,7 @@ export const useWatermarkStore = create<WatermarkState>()(
                 ...updates,
               },
               updatedAt: getNow(),
-            })
+            }, 'fullscreenStyle', updates)
           );
         },
 
@@ -283,7 +293,7 @@ export const useWatermarkStore = create<WatermarkState>()(
                 ...updates,
               },
               updatedAt: getNow(),
-            })
+            }, 'position', updates)
           );
         },
 
@@ -297,7 +307,7 @@ export const useWatermarkStore = create<WatermarkState>()(
                 ...updates,
               },
               updatedAt: getNow(),
-            })
+            }, 'adaptive', updates)
           );
         },
 
@@ -324,6 +334,7 @@ export const useWatermarkStore = create<WatermarkState>()(
               return {
                 currentConfig: state.history[nextIndex],
                 historyIndex: nextIndex,
+                lastEdit: undefined,
                 isDirty: true,
               };
             }
@@ -339,6 +350,7 @@ export const useWatermarkStore = create<WatermarkState>()(
               return {
                 currentConfig: state.history[nextIndex],
                 historyIndex: nextIndex,
+                lastEdit: undefined,
                 isDirty: true,
               };
             }
@@ -361,6 +373,7 @@ export const useWatermarkStore = create<WatermarkState>()(
           set({
             currentConfig: next,
             history: [next],
+            lastEdit: undefined,
             historyIndex: 0,
             isDirty: true,
           });
@@ -372,6 +385,7 @@ export const useWatermarkStore = create<WatermarkState>()(
           set({
             currentConfig: next,
             history: [next],
+            lastEdit: undefined,
             historyIndex: 0,
             isDirty: false,
           });
@@ -467,3 +481,22 @@ export const useWatermarkStore = create<WatermarkState>()(
     }
   )
 );
+
+// 普通与平铺 Logo 的生命周期由快照决定，截断重做分支或淘汰旧快照后才释放 URL。
+function logoUrls(history: WatermarkConfig[]) {
+  const urls = new Set<string>();
+  for (const config of history) {
+    for (const url of [config.imageStyle?.imageUrl, config.fullscreenStyle?.imageUrl]) {
+      if (url?.startsWith('blob:')) urls.add(url);
+    }
+  }
+  return urls;
+}
+
+useWatermarkStore.subscribe((state, previous) => {
+  if (state.history === previous.history) return;
+  const retained = logoUrls(state.history);
+  for (const url of logoUrls(previous.history)) {
+    if (!retained.has(url)) URL.revokeObjectURL(url);
+  }
+});

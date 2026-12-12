@@ -15,6 +15,8 @@ export function LocalUpload({ accept, disabled, compact, empty, preview, onFiles
   return <div className={preview ? 'upload-preview' : empty ? 'upload-empty' : compact ? 'upload-compact' : undefined}>
     {/* 仅把本批文件交给本地引擎；LIST_IGNORE 阻止 Ant Design 发起上传请求。 */}
     <Upload.Dragger accept={accept} disabled={disabled} multiple={multiple} showUploadList={false} aria-label={label}
+      // Ant Design 在 document 监听粘贴；只有主入口订阅，避免预览和 Logo 区重复添加。
+      pastable={inputId === 'tool-upload-input' && !disabled}
       // 已加载的预览区只接收文件拖放，不截获内部按钮、表格输入和键盘操作。
       openFileDialogOnClick={!preview} hasControlInside={preview}
       // 禁用期间也阻止浏览器直接打开文件，避免处理中的页面被拖放导航走。

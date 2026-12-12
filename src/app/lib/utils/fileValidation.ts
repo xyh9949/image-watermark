@@ -30,11 +30,9 @@ export const MAX_IMAGE_DIMENSION = 8000; // 8000px
 export const MIN_IMAGE_DIMENSION = 10; // 10px
 
 // 验证结果接口
-export interface ValidationResult {
-  isValid: boolean;
-  errors: string[];
-  warnings: string[];
-}
+export type ValidationResult =
+  | { isValid: true; width: number; height: number; warnings: string[] }
+  | { isValid: false; errors: string[] };
 
 // 文件信息接口
 export interface FileInfo {
@@ -47,7 +45,7 @@ export interface FileInfo {
 // 小于 1 KB 的图标也可能是有效图片，以能否解码和实际像素尺寸为准。
 async function validateFile(file: File, locale: Locale): Promise<ValidationResult> {
   const labels = getCopy(locale).upload;
-  const failure = (reason: string) => ({ isValid: false, errors: [reason], warnings: [] });
+  const failure = (reason: string): ValidationResult => ({ isValid: false, errors: [reason] });
   const extension = getFileExtension(file.name).toLowerCase();
   if (!isImageFile(file) || !SUPPORTED_EXTENSIONS.some((ext) => ext === extension)) {
     return failure(labels.unsupported);
@@ -59,20 +57,22 @@ async function validateFile(file: File, locale: Locale): Promise<ValidationResul
       return failure(labels.invalidSize(MIN_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION));
     }
     const large = file.size > 10 * 1024 * 1024 || width * height > 16_000_000;
-    return { isValid: true, errors: [], warnings: large ? [labels.largeImage] : [] };
+    return { isValid: true, width, height, warnings: large ? [labels.largeImage] : [] };
   } catch {
     return failure(labels.unreadable);
   }
 }
 
 // 按原索引收集并发结果，避免同名覆盖和解码速度改变批量命名顺序。
-export async function validateFiles(files: File[], locale: Locale): Promise<ValidationResult[]> {
+export async function validateFiles(files: File[], locale: Locale, onProgress: (percent: number) => void): Promise<ValidationResult[]> {
   const results = new Array<ValidationResult>(files.length);
   let nextIndex = 0;
+  let completed = 0;
   await Promise.all(Array.from({ length: Math.min(3, files.length) }, async () => {
     while (nextIndex < files.length) {
       const index = nextIndex++;
       results[index] = await validateFile(files[index], locale);
+      onProgress(Math.round(++completed / files.length * 100));
     }
   }));
   return results;

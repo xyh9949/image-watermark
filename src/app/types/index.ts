@@ -44,6 +44,8 @@ export interface TextWatermarkStyle {
 // 图片水印样式
 export interface ImageWatermarkStyle {
   imageUrl: string;
+  // 只供当前会话的 Logo 预览使用，不写入持久化配置。
+  sourceFile?: File;
   width: number;
   height: number;
   scale: number; // {{ Shrimp-X: Add - 添加缩放比例字段，用于比例控制. Approval: Cunzhi(ID:timestamp). }}

@@ -1,14 +1,14 @@
 'use client';
 
 import React, { useEffect, useState, useRef } from 'react';
-import { Tabs, Alert as AntAlert } from 'antd';
+import { Button as AntButton, Tabs, Alert as AntAlert, Tooltip } from 'antd';
 import { Disclosure } from '@/components/ui/disclosure';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { Switch } from '@/components/ui/switch';
-import { Play, Square } from 'lucide-react';
+import { Play, Square, Undo2, Redo2 } from 'lucide-react';
 import { useWatermarkStore, useImageStore } from '@/app/lib/stores';
 import { hasWatermark } from '@/app/lib/watermark/hasWatermark';
 import { generatePreviewFileName, DEFAULT_FILENAME_TEMPLATE, isValidTemplate } from '@/app/lib/utils/renamingUtils';
@@ -21,9 +21,11 @@ import { PositionControlPanel } from './PositionControlPanel';
 interface WatermarkControlsProps {
   className?: string;
   locale?: Locale;
+  isProcessing: boolean;
+  setIsProcessing: (busy: boolean) => void;
 }
 
-export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: WatermarkControlsProps) {
+export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE, isProcessing, setIsProcessing }: WatermarkControlsProps) {
   // 按需订阅字段，避免无关状态变化触发整个控制面板重渲染
   const currentConfig = useWatermarkStore((s) => s.currentConfig);
   const updateTextStyle = useWatermarkStore((s) => s.updateTextStyle);
@@ -37,9 +39,14 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
   const updateAdaptive = useWatermarkStore((s) => s.updateAdaptive);
 
   const images = useImageStore((s) => s.images);
-  const imageCount = images.length;
+  const selectedCount = useImageStore((s) => s.selectedImageIds.length);
+  const uploading = useImageStore((s) => s.isUploading);
+  const imageCount = selectedCount || images.length;
+  const canUndo = useWatermarkStore((s) => s.historyIndex > 0);
+  const canRedo = useWatermarkStore((s) => s.historyIndex < s.history.length - 1);
+  const undo = useWatermarkStore((s) => s.undo);
+  const redo = useWatermarkStore((s) => s.redo);
 
-  const [isProcessing, setIsProcessing] = useState(false);
   const [processingProgress, setProcessingProgress] = useState(0);
   const [currentProcessingImage, setCurrentProcessingImage] = useState('');
   const [summary, setSummary] = useState<{ success: number; total: number } | null>(null);
@@ -53,35 +60,47 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
 
   const labels = getCopy(locale).watermarkControls;
   const workspace = getCopy(locale).workspace;
-  const usesEnglishDefaults = locale === 'en';
 
   useEffect(() => {
-    if (usesEnglishDefaults) {
-      if (currentConfig.textStyle?.content === '水印文字') {
-        updateTextStyle({ content: 'Watermark text' });
-      }
-      if (currentConfig.fullscreenStyle?.content === '水印') {
-        updateFullscreenStyle({ content: 'Watermark' });
-      }
-      return;
+    // 默认语言只在初始化时处理，不占用撤销步数，也不改写用户主动输入的同名文字。
+    const { currentConfig: config, loadConfig, history } = useWatermarkStore.getState();
+    if (history.length !== 1) return;
+    const english = locale === 'en';
+    const text = config.textStyle;
+    const tile = config.fullscreenStyle;
+    const translateText = text?.content === (english ? '水印文字' : 'Watermark text');
+    const translateTile = tile?.content === (english ? '水印' : 'Watermark');
+    if (translateText || translateTile) {
+      loadConfig({
+        ...config,
+        textStyle: translateText ? { ...text, content: english ? 'Watermark text' : '水印文字' } : text,
+        fullscreenStyle: translateTile ? { ...tile, content: english ? 'Watermark' : '水印' } : tile,
+      });
     }
+  }, [locale]);
 
-    if (currentConfig.textStyle?.content === 'Watermark text') {
-      updateTextStyle({ content: '水印文字' });
-    }
-    if (currentConfig.fullscreenStyle?.content === 'Watermark') {
-      updateFullscreenStyle({ content: '水印' });
-    }
-  }, [
-    usesEnglishDefaults,
-    currentConfig.textStyle?.content,
-    currentConfig.fullscreenStyle?.content,
-    updateTextStyle,
-    updateFullscreenStyle,
-  ]);
+  useEffect(() => {
+    if (isProcessing) return;
+    // 不拦截输入框原生撤销、输入法组合键或弹窗内的编辑操作。
+    const handleHistory = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+      if (event.target instanceof HTMLElement &&
+          (event.target.isContentEditable || event.target.closest('input, textarea, select, [role="dialog"]'))) return;
+      const key = event.key.toLowerCase();
+      const forward = key === 'y' || (key === 'z' && event.shiftKey);
+      if (key !== 'z' && key !== 'y') return;
+      event.preventDefault();
+      if (forward) redo();
+      else undo();
+    };
+    document.addEventListener('keydown', handleHistory);
+    return () => document.removeEventListener('keydown', handleHistory);
+  }, [isProcessing, undo, redo]);
 
   const handleStartProcessing = async () => {
-    if (!imageCount || !hasWatermark(currentConfig) || taskRef.current) return;
+    // 开始时固定本批范围；勾选顺序不影响文件列表顺序和命名序号。
+    const batch = selectedCount ? useImageStore.getState().getSelectedImages() : images;
+    if (uploading || !batch.length || !hasWatermark(currentConfig) || taskRef.current) return;
     const task = new AbortController();
     taskRef.current = task;
     setIsProcessing(true);
@@ -97,7 +116,7 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
       try {
         const results = await processor.processBatch({
           watermarkConfig: currentConfig,
-          images,
+          images: batch,
           signal: task.signal,
           onProgress: (progress, name) => {
             if (task.signal.aborted) return;
@@ -139,14 +158,25 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
         <div>
           <h2 className="text-lg font-semibold">{labels.settings}</h2>
         </div>
-        <Switch
-          checked={currentConfig.enabled}
-          onCheckedChange={() => updateConfig({ enabled: !currentConfig.enabled })}
-          aria-label={labels.settings}
-        />
+        <div className="flex shrink-0 items-center gap-1">
+          <Tooltip title={labels.undo}>
+            <AntButton type="text" size="small" icon={<Undo2 size={16} />} aria-label={labels.undo}
+              disabled={!canUndo || isProcessing} onClick={undo} />
+          </Tooltip>
+          <Tooltip title={labels.redo}>
+            <AntButton type="text" size="small" icon={<Redo2 size={16} />} aria-label={labels.redo}
+              disabled={!canRedo || isProcessing} onClick={redo} />
+          </Tooltip>
+          <Switch
+            disabled={isProcessing}
+            checked={currentConfig.enabled}
+            onCheckedChange={() => updateConfig({ enabled: !currentConfig.enabled })}
+            aria-label={labels.settings}
+          />
+        </div>
       </div>
 
-      <div className="tool-control-body space-y-4">
+      <div className="tool-control-body space-y-4" inert={isProcessing}>
         {controlError && (
           <AntAlert type="error" title={controlError} showIcon closable={{ onClose: () => setControlError(null) }} />
         )}
@@ -179,7 +209,12 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
                 <ImageWatermarkPanel
                   imageStyle={currentConfig.imageStyle}
                   labels={labels}
-                  onSetWatermarkType={setWatermarkType}
+                  onRemove={() => updateConfig({
+                    type: 'text',
+                    imageStyle: currentConfig.imageStyle
+                      ? { ...currentConfig.imageStyle, imageUrl: '', sourceFile: undefined }
+                      : undefined,
+                  })}
                   onUpdateImageStyle={updateImageStyle}
                   onError={setControlError}
                 />
@@ -293,11 +328,11 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
           {!isProcessing ? (
             <Button
               className="w-full"
-              disabled={!hasWatermark(currentConfig) || imageCount === 0}
+              disabled={uploading || !hasWatermark(currentConfig) || imageCount === 0}
               onClick={handleStartProcessing}
             >
               <Play className="h-4 w-4 mr-2" />
-              {labels.startProcessing(imageCount)}
+              {selectedCount ? labels.processSelected(imageCount) : labels.startProcessing(imageCount)}
             </Button>
           ) : (
             <Button

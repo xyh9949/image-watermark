@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Images, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { getCopy, type Locale } from '@/app/lib/i18n';
@@ -14,8 +14,25 @@ export function ToolWorkspace({ title, fileCount, locale, busy = false, status, 
 }) {
   const [filesOpen, setFilesOpen] = useState(false);
   const copy = getCopy(locale).workspace;
+  const root = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    // React 和 Dragger 都可能在 document 处理粘贴。在工作区原生冒泡阶段隔离编辑框，
+    // 不取消默认行为，保留混合图文剪贴板中的文本。
+    const element = root.current;
+    const handlePaste = (event: ClipboardEvent) => {
+      if (!event.clipboardData?.files.length) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea'))) {
+        event.stopPropagation();
+      }
+    };
+    element?.addEventListener('paste', handlePaste);
+    return () => element?.removeEventListener('paste', handlePaste);
+  }, []);
+
   return (
-    <section className="tool-workspace" aria-label={title} data-local-files={fileCount > 0 || undefined}>
+    <section ref={root} className="tool-workspace" aria-label={title} data-local-files={fileCount > 0 || undefined}>
       <div className="tool-toolbar">
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
           <h2 className="text-base font-semibold lg:text-lg">{title}</h2>

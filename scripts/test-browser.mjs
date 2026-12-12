@@ -52,6 +52,64 @@ async function download(page, locator) {
   return readFile(await file.path());
 }
 
+// 在浏览器内构造带文件的粘贴事件，不读写运行机器的系统剪贴板。
+async function paste(page, file, target = 'body') {
+  return page.evaluate(({ name, mimeType, base64, target }) => {
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], name, { type: mimeType }));
+    data.setData('text/plain', 'clipboard text');
+    const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+    return !document.querySelector(target).dispatchEvent(event);
+  }, { name: file.name, mimeType: file.mimeType, base64: file.buffer.toString('base64'), target });
+}
+
+async function selectionAndHistory(page) {
+  await upload(page, '/en', [small, await png('second.png', 320, 200, '#724C10')]);
+  await button(page, 'Start processing (2 images)').waitFor();
+  const field = page.locator('#watermark-text');
+  const original = await field.inputValue();
+  const undo = button(page, 'Undo');
+  const redo = button(page, 'Redo');
+  assert.ok(await undo.isDisabled() && await redo.isDisabled());
+  await field.fill('Test');
+  await field.pressSequentially('123');
+  assert.equal(await paste(page, small, '#watermark-text'), false);
+  assert.equal(await field.evaluate(el => el.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'z', ctrlKey: true, cancelable: true, bubbles: true,
+  }))), true, 'Keep native input history');
+  await undo.click();
+  assert.equal(await field.inputValue(), original);
+  await redo.click();
+  assert.equal(await field.inputValue(), 'Test123');
+  await page.keyboard.press('Control+z');
+  assert.equal(await field.inputValue(), original);
+  await page.keyboard.press('Control+Shift+z');
+  assert.equal(await field.inputValue(), 'Test123');
+  await undo.click();
+
+  // 反向勾选两张，核实只处理选中文件，且仍按列表顺序输出。
+  assert.ok(await paste(page, await png('third.png', 100, 125, '#80472a')));
+  await button(page, 'Start processing (3 images)').waitFor();
+  await page.getByRole('checkbox', { name: 'third.png' }).check();
+  const output = await download(page, button(page, 'Process selected (1 image)'));
+  assert.equal((await sharp(output).metadata()).width, 100);
+  await page.getByRole('checkbox', { name: 'second.png' }).check();
+  const zip = unzipSync(await download(page, button(page, 'Process selected (2 images)')));
+  assert.deepEqual(Object.keys(zip), ['watermarked-second.png', 'watermarked-third.png']);
+  await page.getByRole('tab', { name: 'Image', exact: true }).click();
+  assert.ok(await redo.isDisabled(), 'A new edit must discard the redo branch');
+  await page.locator('#watermark-image-upload').setInputFiles(await png('logo.png', 60, 40, '#00c8ff'));
+  await button(page, 'Remove image').click();
+  await undo.click();
+  await button(page, 'Remove image').waitFor();
+  const withLogo = await download(page, button(page, 'Export image'));
+  const rgb = await sharp(withLogo).removeAlpha().raw().toBuffer();
+  assert.ok(rgb.some((value, index) => index % 3 === 1 && value > 120), 'Restored Logo must be visible');
+  await redo.click();
+  assert.ok(await field.isVisible());
+  assert.ok(!(await page.evaluate(() => localStorage.getItem('watermark-config'))).includes('blob:'));
+}
+
 async function watermark(page) {
   await upload(page, '/en', [await png('same.png', 4032, 2266, '#552211'), small]);
   const single = button(page, 'Export image');
@@ -131,9 +189,11 @@ async function watermark(page) {
 
 async function compression(page) {
   const webp = { name: 'test.webp', mimeType: 'image/webp', buffer: await image(300, 200, '#706586').webp().toBuffer() };
-  await upload(page, '/en/compress', [photo, small, webp]);
+  await upload(page, '/en/compress', [photo, webp]);
+  assert.ok(await paste(page, small));
   const start = button(page, 'Start compression (3 files)');
   await start.click();
+  assert.equal(await paste(page, small), false, 'Busy compression must ignore paste');
   await page.getByRole('button', { name: /^Stop compression/ }).click();
   await start.click();
   const all = button(page, 'Download all');
@@ -154,8 +214,10 @@ async function compression(page) {
 }
 
 async function metadata(page, compressed) {
-  await upload(page, '/en/metadata', photo);
+  await upload(page, '/en/metadata', []);
+  assert.ok(await paste(page, photo));
   await text(page, 'GPSLatitude').waitFor();
+  assert.equal(await page.locator('#tool-files button[aria-pressed]').count(), 1);
   assert.ok(await page.evaluate(() => window.workerRead), 'Worker failed; fallback hid a regression');
   const save = button(page, 'Download current file');
   assert.ok(await save.isDisabled());
@@ -243,6 +305,8 @@ try {
   try {
     await watermark(page);
     console.log('Watermark: pixels, duplicate names, ZIP, delayed decode, missing logo and clear passed');
+    await selectionAndHistory(page);
+    console.log('Selection, paste, history shortcuts and logo recovery passed');
     const compressed = await compression(page);
     console.log('Compression: restart, JPEG/PNG/WebP, deletion, ZIP and settings passed');
     await metadata(page, compressed);

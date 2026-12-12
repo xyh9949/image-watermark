@@ -2,13 +2,13 @@
 
 /* eslint-disable @next/next/no-img-element -- User-selected local object URL previews cannot be optimized by next/image. */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { LocalUpload } from '@/components/ui/local-upload';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Slider } from '@/components/ui/slider';
 import { Plus, X } from 'lucide-react';
-import type { ImageWatermarkStyle, WatermarkType } from '@/app/types';
+import type { ImageWatermarkStyle } from '@/app/types';
 import type { getCopy } from '@/app/lib/i18n';
 
 type Labels = ReturnType<typeof getCopy>['watermarkControls'];
@@ -16,7 +16,7 @@ type Labels = ReturnType<typeof getCopy>['watermarkControls'];
 interface ImageWatermarkPanelProps {
   imageStyle?: ImageWatermarkStyle;
   labels: Labels;
-  onSetWatermarkType: (type: WatermarkType) => void;
+  onRemove: () => void;
   onUpdateImageStyle: (updates: Partial<ImageWatermarkStyle>) => void;
   onError: (message: string | null) => void;
 }
@@ -24,24 +24,14 @@ interface ImageWatermarkPanelProps {
 export function ImageWatermarkPanel({
   imageStyle,
   labels,
-  onSetWatermarkType,
+  onRemove,
   onUpdateImageStyle,
   onError,
 }: ImageWatermarkPanelProps) {
-  const [watermarkImage, setWatermarkImage] = useState<File | null>(null);
-  const [watermarkImageUrl, setWatermarkImageUrl] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
-  const objectUrlRef = useRef<string | null>(null);
-
-  // 组件卸载时回收 Object URL，防止内存泄漏
-  useEffect(() => {
-    return () => {
-      if (objectUrlRef.current) {
-        URL.revokeObjectURL(objectUrlRef.current);
-        objectUrlRef.current = null;
-      }
-    };
-  }, []);
+  // 预览与实际渲染共用快照，移除后撤销也能显示同一个 Logo。
+  const watermarkImageUrl = imageStyle?.imageUrl;
+  const watermarkImage = imageStyle?.sourceFile;
 
   const handleUpload = (files: File[]) => {
     const file = files[0];
@@ -63,17 +53,9 @@ export function ImageWatermarkPanel({
     const img = new Image();
 
     img.onload = () => {
-      // 替换前先释放旧的 Object URL
-      if (objectUrlRef.current && objectUrlRef.current !== imageUrl) {
-        URL.revokeObjectURL(objectUrlRef.current);
-      }
-      objectUrlRef.current = imageUrl;
-
-      setWatermarkImage(file);
-      setWatermarkImageUrl(imageUrl);
-      onSetWatermarkType('image');
       onUpdateImageStyle({
         imageUrl,
+        sourceFile: file,
         width: img.width,
         height: img.height,
         scale: 1.0,
@@ -92,17 +74,6 @@ export function ImageWatermarkPanel({
     };
 
     img.src = imageUrl;
-  };
-
-  const handleRemove = () => {
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current);
-      objectUrlRef.current = null;
-    }
-    setWatermarkImage(null);
-    setWatermarkImageUrl(null);
-    onUpdateImageStyle({ imageUrl: '' });
-    onSetWatermarkType('text');
   };
 
   return (
@@ -135,7 +106,7 @@ export function ImageWatermarkPanel({
                 variant="destructive"
                 size="sm"
                 className="absolute top-1 right-1"
-                onClick={handleRemove}
+                onClick={onRemove}
                 title={labels.removeImage}
                 aria-label={labels.removeImage}
               >

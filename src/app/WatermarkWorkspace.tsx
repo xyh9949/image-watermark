@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { ToolWorkspace } from '@/components/ToolWorkspace';
 import { ImageUpload } from '@/app/components/upload/ImageUpload';
 import { LazyWatermarkCanvas } from '@/app/components/editor/LazyWatermarkCanvas';
@@ -11,7 +12,8 @@ import { getCopy, type Locale } from '@/app/lib/i18n';
 export function WatermarkWorkspace({ locale }: { locale: Locale }) {
   const copy = getCopy(locale).home;
   const count = useImageStore((state) => state.images.length);
-  const upload = useImageUpload(locale);
+  const [processing, setProcessing] = useState(false);
+  const upload = useImageUpload(locale, { disabled: processing });
 
   return (
     <ToolWorkspace
@@ -26,7 +28,9 @@ export function WatermarkWorkspace({ locale }: { locale: Locale }) {
           label: copy.tabs.edit,
           content: <LazyWatermarkCanvas locale={locale} onFiles={upload.handleFilesUpload} disabled={upload.disabled} />,
         },
-        { id: 'controls', label: copy.tabs.controls, content: <WatermarkControls locale={locale} /> },
+        { id: 'controls', label: copy.tabs.controls, content: (
+          <WatermarkControls locale={locale} isProcessing={processing} setIsProcessing={setProcessing} />
+        ) },
       ]}
     />
   );

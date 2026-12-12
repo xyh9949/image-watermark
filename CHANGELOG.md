@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.2 - 2026-12-12
+
+- Process checked watermark files in list order, or the full list when nothing is checked.
+- Add undo and redo for watermark settings, including logos, with up to 20 steps per session.
+- Accept pasted images across all three tools without intercepting text-field paste.
+- Reuse validated dimensions in the watermark upload queue and report progress during validation.
+
 ## 1.6.1 - 2026-12-12
 
 - Restore the metadata Worker and default compression in production builds. Re-read cleared metadata before download and omit unverified files from ZIP archives.

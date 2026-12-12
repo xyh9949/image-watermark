@@ -26,13 +26,16 @@ Most quick image tools require uploads, accounts, or server-side processing. Ima
 
 ## Tools
 
+Paste a supported image with Ctrl+V or Cmd+V in any of the three tools. Text fields retain their normal paste and undo behavior.
+
 ### Batch Watermark Tool
 
 - Add text watermarks, image watermarks, or full-screen tiled watermarks.
 - Use nine-position presets or custom placement.
 - Tune opacity, rotation, size, stroke, shadow, and color.
 - Preview the result before exporting.
-- Process multiple images and download the final files.
+- Check files to process just those images, or leave all unchecked to process the entire list. Batch numbering follows list order.
+- Undo or redo up to 20 watermark edits, including logo changes, in the current session. Use Ctrl/Cmd+Z to undo and Ctrl/Cmd+Shift+Z to redo.
 
 ### Batch Compression Tool
 

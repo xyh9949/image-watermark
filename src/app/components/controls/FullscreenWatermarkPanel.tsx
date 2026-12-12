@@ -2,7 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element -- User-selected local object URL previews cannot be optimized by next/image. */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Select, Checkbox, ColorPicker } from 'antd';
 import { LocalUpload } from '@/components/ui/local-upload';
 import { Button } from '@/components/ui/button';
@@ -29,17 +29,6 @@ export function FullscreenWatermarkPanel({
   onError,
 }: FullscreenWatermarkPanelProps) {
   const [isUploading, setIsUploading] = useState(false);
-  const objectUrlRef = useRef<string | null>(null);
-
-  // 组件卸载时释放全屏水印图片 Object URL
-  useEffect(() => {
-    return () => {
-      if (objectUrlRef.current) {
-        URL.revokeObjectURL(objectUrlRef.current);
-        objectUrlRef.current = null;
-      }
-    };
-  }, []);
 
   const handleImageUpload = (files: File[]) => {
     const file = files[0];
@@ -62,11 +51,7 @@ export function FullscreenWatermarkPanel({
     const img = new Image();
 
     img.onload = () => {
-      if (objectUrlRef.current && objectUrlRef.current !== imageUrl) {
-        URL.revokeObjectURL(objectUrlRef.current);
-      }
-      objectUrlRef.current = imageUrl;
-
+      // 历史记录仍可能引用旧 Logo，由水印状态统一回收。
       const originalWidth = img.width;
       const originalHeight = img.height;
       const maxDimension = Math.max(originalWidth, originalHeight, 1);
@@ -91,10 +76,6 @@ export function FullscreenWatermarkPanel({
   };
 
   const handleRemoveImage = () => {
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current);
-      objectUrlRef.current = null;
-    }
     onUpdateFullscreenStyle({
       imageUrl: '',
       imageScale: 1.0,

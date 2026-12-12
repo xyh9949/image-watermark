@@ -3,6 +3,8 @@
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 import { ImageInfo, ProcessingStatus, BatchTask, WatermarkConfig } from '@/app/types';
+import { validateFiles, type ValidationResult } from '../utils/fileValidation';
+import type { Locale } from '../i18n';
 import { safeUUID } from '@/lib/utils';
 
 // 图片状态接口
@@ -22,7 +24,7 @@ export interface ImageState {
   dragOver: boolean;
 
   // 操作方法
-  addImages: (files: File[]) => Promise<void>;
+  addImages: (files: File[], locale: Locale) => Promise<ValidationResult[]>;
   removeImage: (imageId: string) => void;
   removeImages: (imageIds: string[]) => void;
   clearImages: () => void;
@@ -68,38 +70,6 @@ export interface ImageState {
   hasSelectedImages: () => boolean;
 }
 
-const IMAGE_DECODE_CONCURRENCY = 4;
-
-// 创建图片ID
-const createImageId = () => safeUUID();
-
-// 创建图片信息并复用同一个 Object URL 测量尺寸，减少重复创建/释放开销
-const buildImageInfo = (file: File): Promise<ImageInfo> => {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-
-    const finalize = (width: number, height: number) => {
-      resolve({
-        id: createImageId(),
-        file,
-        name: file.name,
-        size: file.size,
-        type: file.type,
-        width,
-        height,
-        url,
-        uploadProgress: 100,
-        status: 'uploaded',
-      });
-    };
-
-    img.onload = () => finalize(img.width, img.height);
-    img.onerror = () => finalize(0, 0);
-    img.src = url;
-  });
-};
-
 // 创建图片状态管理
 export const useImageStore = create<ImageState>()(
   devtools(
@@ -114,38 +84,32 @@ export const useImageStore = create<ImageState>()(
       uploadProgress: 0,
       dragOver: false,
 
-      // 有限并发添加图片，避免大批量上传串行阻塞
-      addImages: async (files) => {
-        if (files.length === 0) return;
-
+      // 校验时已经解码并测量过尺寸；按原顺序一次入库，不再启动第二轮图片加载。
+      addImages: async (files, locale) => {
+        if (!files.length || get().isUploading) return [];
         set({ isUploading: true, uploadProgress: 0 });
-
-        const results = new Array<ImageInfo>(files.length);
-        let completed = 0;
-        let nextIndex = 0;
-
-        const workerCount = Math.min(IMAGE_DECODE_CONCURRENCY, files.length);
-        await Promise.all(
-          Array.from({ length: workerCount }, async () => {
-            while (nextIndex < files.length) {
-              const currentIndex = nextIndex;
-              nextIndex += 1;
-              results[currentIndex] = await buildImageInfo(files[currentIndex]);
-              completed += 1;
-              set({ uploadProgress: Math.round((completed / files.length) * 100) });
-            }
-          })
-        );
-
-        set((state) => {
-          const images = [...state.images, ...results];
-          return {
-            images,
-            isUploading: false,
-            uploadProgress: 100,
-            currentImageId: state.currentImageId ?? results[0]?.id ?? null,
-          };
-        });
+        try {
+          const results = await validateFiles(files, locale, (uploadProgress) => set({ uploadProgress }));
+          const added: ImageInfo[] = [];
+          results.forEach((result, index) => {
+            if (!result.isValid) return;
+            const file = files[index];
+            added.push({
+              id: safeUUID(), file, name: file.name, size: file.size, type: file.type,
+              width: result.width, height: result.height, url: URL.createObjectURL(file),
+              status: 'uploaded', uploadProgress: 100,
+            });
+          });
+          if (added.length) {
+            set((state) => ({
+              images: [...state.images, ...added],
+              currentImageId: state.currentImageId ?? added[0].id,
+            }));
+          }
+          return results;
+        } finally {
+          set({ isUploading: false });
+        }
       },
 
       // 移除单张图片并释放资源
