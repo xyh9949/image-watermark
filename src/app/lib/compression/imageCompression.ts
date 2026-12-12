@@ -1,18 +1,34 @@
 import { getCopy, type Locale } from '@/app/lib/i18n';
+import type { ExifTags } from '@uswriting/exiftool';
 
 export interface CompressionSettings {
+  mode: 'smart' | 'target';
+  targetKB: string;
+  allowResize: boolean;
   quality: 'high' | 'medium' | 'low';
   removeMetadata: boolean;
   deepCompression: boolean;
+}
+
+export interface SizeTarget {
+  bytes: number;
+  allowResize: boolean;
+}
+
+// 与文件大小显示统一，1 KB = 1024 字节；空值和非法值不能退回普通压缩。
+export function validTargetKB(value: string): boolean {
+  return /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 102400;
 }
 
 export interface CodecRequest {
   file: File;
   quality: CompressionSettings['quality'];
   deepCompression: boolean;
+  target?: SizeTarget;
 }
 
-export type CodecResult = { kind: 'encoded'; bytes: ArrayBuffer; deepBytes?: ArrayBuffer }
+export type CodecResult = { kind: 'encoded'; bytes: ArrayBuffer; deepBytes?: ArrayBuffer; resized?: { width: number; height: number } }
+  | { kind: 'withinLimit' } | { kind: 'oversize' }
   | { kind: 'invalid' } | { kind: 'animation' } | { kind: 'fallback' };
 
 // 每批串行复用一个 Worker，按格式懒加载 WASM，批次结束释放编码器内存。
@@ -47,6 +63,51 @@ export function createImageCompressor(locale: Locale) {
     worker.postMessage(request);
   });
 
+  async function compressToLimit(file: File, settings: CompressionSettings) {
+    if (!validTargetKB(settings.targetKB)) throw new Error(copy.invalidLimit);
+    const limit = Number(settings.targetKB) * 1024;
+    let budget = limit;
+    let entries: ExifTags | undefined;
+    // 保留元数据时字节数可能增加。只按第一次实测开销再搜索一次，最终仍检查成品。
+    for (let attempt = 0; attempt < 2 && budget > 0; attempt++) {
+      const result = await encode({
+        file, quality: 'medium', deepCompression: false, target: { bytes: budget, allowResize: settings.allowResize },
+      });
+      signal.throwIfAborted();
+      if (result.kind === 'invalid') throw new Error(copy.imageLoadFailed);
+      if (result.kind === 'animation') throw new Error(copy.animationLimit);
+      if (result.kind === 'withinLimit') return { file, notice: copy.withinLimit };
+      if (result.kind === 'oversize') {
+        if (attempt) break;
+        throw new Error(settings.allowResize ? copy.limitMissed : copy.limitNeedsResize);
+      }
+      if (result.kind !== 'encoded') throw new Error(copy.targetFailed);
+
+      const options = { type: file.type, lastModified: file.lastModified };
+      let output = new File([result.bytes], file.name, options);
+      let warning: string | undefined;
+      const reencoded = result.resized || file.type === 'image/jpeg' || file.type === 'image/webp';
+      if (!settings.removeMetadata && reencoded) {
+        const { readWritableMetadataEntriesAsync, writeMetadataEntriesAsync } = await import('../metadata/metadataWorkerClient');
+        signal.throwIfAborted();
+        entries ??= await readWritableMetadataEntriesAsync(file).catch(() => undefined);
+        signal.throwIfAborted();
+        if (!entries) throw new Error(copy.metadataFailed);
+        const restored = await writeMetadataEntriesAsync(output, entries, 'compressed').catch(() => null);
+        signal.throwIfAborted();
+        if (!restored?.success || !restored.file) throw new Error(copy.metadataFailed);
+        output = new File([restored.file], file.name, options);
+        if (restored.failedTags.length) warning = copy.metadataPartial;
+      }
+      if (output.size <= limit) {
+        const notice = result.resized ? copy.resized(result.resized.width, result.resized.height) : copy.targetMet;
+        return { file: output, notice, warning };
+      }
+      budget = limit - (output.size - result.bytes.byteLength);
+    }
+    throw new Error(copy.metadataLimit);
+  }
+
   async function compress(original: File, settings: CompressionSettings) {
     signal.throwIfAborted();
     const outputs = { type: original.type, lastModified: original.lastModified };
@@ -58,8 +119,12 @@ export function createImageCompressor(locale: Locale) {
       // 清理失败时禁止将带有隐私信息的原件作为回退结果提供下载。
       if (!result.success || !result.file) throw new Error(copy.metadataFailed);
       originalEncoding = new File([result.file], original.name, outputs);
-      if (originalEncoding.size > original.size) throw new Error(copy.metadataFailed);
+      // 透明 WebP 清理后可能多出 VP8X 头。指定大小模式还会编码并校验最终字节数，
+      // 中间文件变大不能当作清理失败；智能模式沿用原有回退保护。
+      if (settings.mode !== 'target' && originalEncoding.size > original.size) throw new Error(copy.metadataFailed);
     }
+
+    if (settings.mode === 'target') return compressToLimit(originalEncoding, settings);
 
     const result = await encode({
       file: originalEncoding, quality: settings.quality, deepCompression: settings.deepCompression,
@@ -67,6 +132,7 @@ export function createImageCompressor(locale: Locale) {
     if (result.kind === 'invalid') throw new Error(copy.imageLoadFailed);
     if (result.kind === 'animation') return { file: originalEncoding, notice: copy.animationPreserved };
     if (result.kind === 'fallback') return { file: originalEncoding, warning: copy.encoderFallback };
+    if (result.kind !== 'encoded') throw new Error(copy.compressionFailed);
 
     let candidate = new File([result.bytes], original.name, outputs);
     let warning: string | undefined;

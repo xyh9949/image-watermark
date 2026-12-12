@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0 - 2026-12-12
+
+- Add an optional per-image size limit, with 100 KB, 200 KB, 500 KB and 1 MB presets and custom KB values. Smart mode remains the default.
+- Check final file sizes after metadata processing. Flag misses and exclude them from downloads. Only resize still images with explicit consent.
+- Compare original and compressed images with an accessible draggable divider, fit and 100% views, dimensions and savings.
+
 ## 1.6.2 - 2026-12-12
 
 - Process checked watermark files in list order, or the full list when nothing is checked.

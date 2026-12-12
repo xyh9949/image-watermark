@@ -40,13 +40,15 @@ Paste a supported image with Ctrl+V or Cmd+V in any of the three tools. Text fie
 ### Batch Compression Tool
 
 - Compress JPEG, PNG, WebP, and GIF files in the browser.
-- Choose high, balanced, or high-compression quality presets.
+- Smart mode keeps the existing high, balanced, and high-compression quality presets.
+- Target size sets a maximum for each final file (1 KB = 1024 bytes). Choose a preset or enter a custom limit in KB. Files that miss the target are marked and excluded from downloads.
+- Compare the original and output with the draggable divider. The 100% view aligns both images to the original pixel grid.
 - Turn on Deep compression to try one extra pass on JPEG screenshots and product images with detected text. It can take longer and keeps the standard result when the extra pass does not qualify.
 - Remove image metadata when needed.
 - See original size, compressed size, saved space, and compression ratio.
 - Download individual files or a ZIP archive.
 
-JPEG and still WebP use MozJPEG and libwebp. OxiPNG optimizes PNG and APNG losslessly. GIF and animated WebP retain their frames and support optional metadata removal. Outputs keep their format and dimensions, and the original encoding is retained when recompression would increase the download size.
+JPEG and still WebP use MozJPEG and libwebp. OxiPNG optimizes PNG and APNG losslessly. GIF and animated WebP retain their frames and support optional metadata removal. Smart mode preserves dimensions. Target size tries a limited range of quality settings for still JPEG and WebP. It can also downscale still JPEG, WebP and PNG only when Allow resizing is enabled. Animations are never flattened to meet a limit.
 
 ### EXIF / Metadata Tool
 

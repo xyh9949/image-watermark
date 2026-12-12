@@ -9,7 +9,7 @@ function matches(bytes: Uint8Array, offset: number, signature: string) {
   return [...signature].every((character, index) => bytes[offset + index] === character.charCodeAt(0));
 }
 
-async function encode({ file, quality, deepCompression }: CodecRequest): Promise<CodecResult> {
+async function encode({ file, quality, deepCompression, target }: CodecRequest): Promise<CodecResult> {
   const header = new Uint8Array(await file.slice(0, 21).arrayBuffer());
   const jpeg = file.type === 'image/jpeg' && header[0] === 0xff && header[1] === 0xd8;
   const png = (file.type === 'image/png' || file.type === 'image/apng') && matches(header, 0, '\x89PNG\r\n\x1a\n');
@@ -21,6 +21,9 @@ async function encode({ file, quality, deepCompression }: CodecRequest): Promise
   if (!image) return { kind: 'invalid' };
 
   try {
+    // 已完成格式与解码校验；达标的原编码无需有损重压。
+    if (target && file.size <= target.bytes) return { kind: 'withinLimit' };
+
     // GIF 和动态 WebP 沿用原始帧，避免单帧 Canvas 编码丢失动画和时序。
     if (gif || (webp && matches(header, 12, 'VP8X') && (header[20] & 0x02))) {
       return { kind: 'animation' };
@@ -31,12 +34,23 @@ async function encode({ file, quality, deepCompression }: CodecRequest): Promise
       // 产品本身已运行在 Worker，使用单线程入口，避免 Turbopack 递归打包 Rayon 子 Worker。
       const { default: init, optimise } = await import('@jsquash/oxipng/codec/pkg/squoosh_oxipng.js');
       await init();
-      const bytes = optimise(new Uint8Array(await file.arrayBuffer()), pngEffort[quality], false, false);
+      const source = new Uint8Array(await file.arrayBuffer());
+      const bytes = optimise(source, target ? 3 : pngEffort[quality], false, false);
+      if (target && bytes.byteLength > target.bytes) {
+        const { isAnimatedPng, resizePng } = await import('./targetSize');
+        if (file.type === 'image/apng' || isAnimatedPng(source)) return { kind: 'animation' };
+        if (!target.allowResize) return { kind: 'oversize' };
+        return await resizePng(image, Math.min(file.size, bytes.byteLength), target.bytes);
+      }
       return { kind: 'encoded', bytes: bytes.buffer as ArrayBuffer };
     }
 
     // 限制单张 RGBA 工作缓冲，超大图片保留原始编码，避免拖垮标签页。
     if (image.width * image.height > 32_000_000) return { kind: 'fallback' };
+    if (target) {
+      const { encodeToTarget } = await import('./targetSize');
+      return await encodeToTarget(image, jpeg, target);
+    }
     const canvas = new OffscreenCanvas(image.width, image.height);
     const context = canvas.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' });
     if (!context) return { kind: 'fallback' };

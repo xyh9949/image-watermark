@@ -4,7 +4,8 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { LocalUpload } from '@/components/ui/local-upload';
-import { Segmented, Modal } from 'antd';
+import { Input, Modal, Radio, Segmented, Tooltip } from 'antd';
+import dynamic from 'next/dynamic';
 import { ToolWorkspace } from '@/components/ToolWorkspace';
 import { ObjectUrlImage } from '@/components/ObjectUrlImage';
 import { Button } from '@/components/ui/button';
@@ -13,13 +14,14 @@ import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { Upload, FileImage, Download, FileArchive, CheckCircle, XCircle, PackageOpen, Plus, X, Square } from 'lucide-react';
+import { Upload, FileImage, Download, FileArchive, CheckCircle, XCircle, PackageOpen, Plus, X, Square, Columns2 } from 'lucide-react';
 import { cn, safeUUID } from '@/lib/utils';
 import { getCopy, type Locale } from '@/app/lib/i18n';
-import { createImageCompressor, type CompressionSettings } from '@/app/lib/compression/imageCompression';
+import { createImageCompressor, validTargetKB, type CompressionSettings } from '@/app/lib/compression/imageCompression';
 import { downloadBlob, formatFileSize, zipFilesStore } from '@/app/lib/utils/fileHelpers';
 
 const COMPRESS_ACCEPT = '.jpg,.jpeg,.png,.apng,.webp,.gif';
+const ComparePreview = dynamic(() => import('./ComparePreview'));
 const COMPRESS_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/apng', 'image/webp', 'image/gif']);
 
 interface UploadedFileItem {
@@ -221,19 +223,52 @@ function CompressionControlPanel({
 }) {
   const completedResults = results.filter((r) => r.status === 'completed');
   const labels = getCopy(locale).compress.controls;
+  const target = settings.mode === 'target';
+  const invalid = target && !validTargetKB(settings.targetKB);
+  const busy = isProcessing || isDownloading;
+  const resultCopy = getCopy(locale).compress.results;
 
   return (
     <div className="tool-control-panel">
       <div className="tool-panel-heading"><h2>{labels.settings}</h2></div>
       <div className="tool-control-body space-y-5">
         <Card>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label className="text-sm">{labels.quality}</Label>
-              <Segmented block className="quality-selector" aria-label={labels.quality} disabled={isProcessing || isDownloading}
-                value={settings.quality} onChange={(quality) => onSettingsChange({ ...settings, quality })}
-                options={(['high', 'medium', 'low'] as const).map((quality) => ({ value: quality, label: labels[quality] }))} />
-            </div>
+          <CardContent className="flex flex-col gap-4">
+            <Segmented<CompressionSettings['mode']> block aria-label={labels.mode} disabled={busy} value={settings.mode}
+              options={[{ value: 'smart', label: labels.smart }, { value: 'target', label: labels.target }]}
+              onChange={(mode) => onSettingsChange({ ...settings, mode })} />
+            {target ? (
+              <>
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="target-kb">{labels.limit}</Label>
+                  {/* 保留输入原文；InputNumber 遇到越界值不会触发 onChange，可能误用上次的上限。 */}
+                  <Input id="target-kb" inputMode="numeric" className="scroll-mb-44" aria-label={labels.limit}
+                    aria-invalid={invalid} suffix="KB" status={invalid ? 'error' : undefined}
+                    disabled={busy} value={settings.targetKB}
+                    onChange={(event) => onSettingsChange({ ...settings, targetKB: event.target.value })} />
+                  {invalid && <p role="alert" className="text-xs text-destructive">{getCopy(locale).compress.page.invalidLimit}</p>}
+                  <Radio.Group block className="target-presets" optionType="button" aria-label={labels.presets}
+                    disabled={busy} value={settings.targetKB}
+                    onChange={(event) => onSettingsChange({ ...settings, targetKB: event.target.value })}
+                    options={['100', '200', '500', '1024'].map(value => ({ value, label: value === '1024' ? '1 MB' : `${value} KB` }))} />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="allow-resize">{labels.resize}</Label>
+                    <Switch id="allow-resize" checked={settings.allowResize} disabled={busy}
+                      onCheckedChange={(allowResize) => onSettingsChange({ ...settings, allowResize })} />
+                  </div>
+                  <p className="text-xs leading-5 text-muted-foreground">{labels.resizePolicy}</p>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-2">
+                <Label className="text-sm">{labels.quality}</Label>
+                <Segmented block className="quality-selector" aria-label={labels.quality} disabled={busy}
+                  value={settings.quality} onChange={(quality) => onSettingsChange({ ...settings, quality })}
+                  options={(['high', 'medium', 'low'] as const).map((quality) => ({ value: quality, label: labels[quality] }))} />
+              </div>
+            )}
 
             <div className="space-y-3">
               <div className="flex items-center justify-between">
@@ -253,7 +288,7 @@ function CompressionControlPanel({
             <p id="compression-metadata-policy" className="text-xs leading-5 text-muted-foreground">
               {settings.removeMetadata ? labels.metadataPolicy : labels.metadataKeepPolicy}
             </p>
-            <div className="space-y-1">
+            {!target && <div className="space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor="deep-compression" className="text-sm">{labels.deepCompression}</Label>
                 <Switch id="deep-compression" aria-describedby="deep-compression-policy"
@@ -263,7 +298,7 @@ function CompressionControlPanel({
               <p id="deep-compression-policy" className="text-xs leading-5 text-muted-foreground">
                 {labels.deepCompressionPolicy}
               </p>
-            </div>
+            </div>}
           </CardContent>
         </Card>
       </div>
@@ -279,7 +314,7 @@ function CompressionControlPanel({
             variant={completedResults.length > 0 ? 'outline' : 'default'}
             size="lg"
             onClick={onStartCompression}
-            disabled={files.length === 0 || isDownloading}
+            disabled={files.length === 0 || isDownloading || invalid}
           >
             <PackageOpen className="w-4 h-4 mr-2" />
             {labels.start(files.length)}
@@ -293,7 +328,8 @@ function CompressionControlPanel({
         )}
         {completedResults.length > 0 && !isProcessing && (
           <Button className="w-full" onClick={onDownloadAll} disabled={isDownloading}>
-            <Download className="size-4" />{isDownloading ? getCopy(locale).compress.results.packaging : getCopy(locale).compress.results.downloadAll}
+            <Download className="size-4" />{isDownloading ? resultCopy.packaging
+              : target && completedResults.length < results.length ? resultCopy.downloadReady : resultCopy.downloadAll}
           </Button>
         )}
         <small>{getCopy(locale).workspace.originalSafe}</small>
@@ -316,33 +352,12 @@ function ResultsPreviewPanel({
   isProcessing: boolean;
   locale: Locale;
 }) {
-  const [previewImage, setPreviewImage] = useState<string | null>(null);
-  const [previewName, setPreviewName] = useState<string>('');
-
-  useEffect(() => {
-    return () => {
-      if (previewImage) {
-        URL.revokeObjectURL(previewImage);
-      }
-    };
-  }, [previewImage]);
-
+  const [compareId, setCompareId] = useState<string | null>(null);
+  const compared = results.find(result => result.id === compareId);
   const completedResults = results.filter((r) => r.status === 'completed');
   const labels = getCopy(locale).compress.results;
   const originalTotal = completedResults.reduce((sum, result) => sum + result.originalSize, 0);
   const compressedTotal = completedResults.reduce((sum, result) => sum + result.compressedSize, 0);
-
-  const handlePreview = (result: CompressedFile) => {
-    const file = result.compressedFile || result.originalFile;
-    const url = URL.createObjectURL(file);
-    setPreviewImage(url);
-    setPreviewName(file.name);
-  };
-
-  const closePreview = () => {
-    setPreviewImage(null);
-    setPreviewName('');
-  };
 
   if (results.length === 0) {
     return (
@@ -389,8 +404,8 @@ function ResultsPreviewPanel({
             {results.map((result) => (
               <div key={result.id} className="tool-result-row text-sm group">
                 <div
-                  className="w-12 h-12 rounded overflow-hidden bg-muted flex-shrink-0 cursor-pointer relative"
-                  onClick={() => handlePreview(result)}
+                  className={cn('w-12 h-12 rounded overflow-hidden bg-muted flex-shrink-0 relative', result.compressedFile && 'cursor-pointer')}
+                  onClick={() => result.compressedFile && setCompareId(result.id)}
                 >
                   <ObjectUrlImage
                     file={result.compressedFile || result.originalFile}
@@ -410,7 +425,7 @@ function ResultsPreviewPanel({
                   </div>
                 </div>
 
-                <div className="flex-1 min-w-0 cursor-pointer" onClick={() => handlePreview(result)}>
+                <div className={cn("flex-1 min-w-0", result.compressedFile && "cursor-pointer")} onClick={() => result.compressedFile && setCompareId(result.id)}>
                   <p className="font-medium truncate">{result.originalFile.name}</p>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>
@@ -437,26 +452,28 @@ function ResultsPreviewPanel({
                 </div>
 
                 {result.status === 'completed' && result.compressedFile && (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    title={getCopy(locale).watermarkCanvas.exportTitle}
-                    aria-label={`${getCopy(locale).watermarkCanvas.exportTitle}: ${result.originalFile.name}`}
-                    onClick={() => onDownloadFile(result)}
-                  >
-                    <Download className="w-4 h-4" />
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Tooltip title={labels.compare}>
+                      <Button size="icon" variant="ghost" aria-label={`${labels.compare}: ${result.originalFile.name}`}
+                        onClick={() => setCompareId(result.id)}>
+                        <Columns2 className="size-4" />
+                      </Button>
+                    </Tooltip>
+                    <Button size="icon" variant="ghost" title={labels.download}
+                      aria-label={`${getCopy(locale).watermarkCanvas.exportTitle}: ${result.originalFile.name}`}
+                      onClick={() => onDownloadFile(result)}>
+                      <Download className="size-4" />
+                    </Button>
+                  </div>
                 )}
               </div>
             ))}
           </div>
         </div>
 
-        {previewImage && (
-          <Modal open centered title={previewName} onCancel={closePreview} footer={null} destroyOnHidden
-            width="min(1000px, calc(100vw - 32px))">
-            <img src={previewImage} alt={previewName} className="mx-auto max-h-[70vh] max-w-full object-contain" />
-          </Modal>
+        {compared?.compressedFile && (
+          <ComparePreview original={compared.originalFile} output={compared.compressedFile} locale={locale}
+            onClose={() => setCompareId(null)} onDownload={() => onDownloadFile(compared)} />
         )}
       </div>
     </LocalUpload>
@@ -471,6 +488,9 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
   const [progress, setProgress] = useState(0);
   const [isDownloading, setIsDownloading] = useState(false);
   const [settings, setSettings] = useState<CompressionSettings>({
+    mode: 'smart',
+    targetKB: '200',
+    allowResize: false,
     quality: 'medium',
     removeMetadata: true,
     deepCompression: false,

@@ -213,6 +213,96 @@ async function compression(page) {
   return Buffer.from(jpg[1]);
 }
 
+// 固定种子产生细节丰富的图片，测试结果不依赖网络或用户文件。
+async function targetSize(page) {
+  const width = 640, height = 400;
+  const raw = Buffer.alloc(width * height * 4);
+  let seed = 73;
+  for (let i = 0; i < raw.length; i += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const value = seed >>> 24;
+    raw[i] = value;
+    raw[i + 1] = 255 - value;
+    raw[i + 2] = value >> 1;
+    raw[i + 3] = i / 4 % width < 100 ? 0 : 255;
+  }
+  const data = { width, height, channels: 4 };
+  const src = sharp(raw, { raw: data });
+  const files = [
+    { name: 'detail.jpg', mimeType: 'image/jpeg', buffer: await src.clone().jpeg({ quality: 98 }).toBuffer() },
+    { name: 'alpha.png', mimeType: 'image/png', buffer: await src.clone().png().toBuffer() },
+    { name: 'detail.webp', mimeType: 'image/webp', buffer: await src.clone().webp({ lossless: true }).toBuffer() },
+    { name: 'motion.gif', mimeType: 'image/gif', buffer: await sharp(raw, {
+      raw: { ...data, pageHeight: height / 2 },
+    }).gif({ delay: [120, 240] }).toBuffer() },
+    await png('tiny.png', 24, 24, '#112233'),
+  ];
+  assert.equal((await sharp(files[3].buffer, { animated: true }).metadata()).pages, 2);
+  await upload(page, '/en/compress', files);
+  const start = button(page, 'Start compression (5 files)');
+  await text(page, 'Target size').click();
+  const input = page.locator('#target-kb');
+  await text(page, '100 KB').click();
+  assert.equal(await input.inputValue(), '100');
+  for (const value of ['', '0', '-1', '0.5', '102401', 'abc']) {
+    await input.fill(value);
+    assert.ok(await start.isDisabled(), 'Invalid limit accepted: ' + value);
+  }
+  await text(page, '1 MB').click();
+  assert.equal(await input.inputValue(), '1024');
+  await input.fill('4');
+  await start.click();
+  const ready = button(page, 'Download files within limit');
+  await ready.waitFor();
+  assert.equal(await page.locator('.tool-result-row').count(), 5);
+  assert.equal(await page.getByText(/Above the limit at original dimensions/).count(), 3);
+  assert.equal((await sharp(await download(page, ready)).metadata()).width, 24);
+
+  await page.getByRole('switch', { name: 'Allow resizing' }).click();
+  assert.equal(await page.locator('.tool-result-row').count(), 0);
+  await start.click();
+  const zip = unzipSync(await download(page, ready));
+  assert.equal(Object.keys(zip).length, 4);
+  assert.ok(!Object.keys(zip).some(name => name.endsWith('.gif')));
+  await page.getByText(/preserving all frames/).first().waitFor();
+  for (const [name, bytes] of Object.entries(zip)) {
+    assert.ok(bytes.length <= 4096, name + ' exceeds 4 KB');
+    const meta = await sharp(bytes).metadata();
+    if (!name.endsWith('tiny.png')) {
+      assert.ok(meta.width < width && Math.abs(meta.width - meta.height * width / height) <= 2);
+    }
+    if (name.endsWith('alpha.png')) assert.ok(meta.hasAlpha);
+  }
+
+  await button(page, 'Compare: detail.jpg').click();
+  const divider = page.getByRole('slider', { name: 'Comparison divider' });
+  await page.locator('.compare-frame [role="slider"]:not([aria-disabled="true"])').waitFor();
+  await page.locator('.compare-frame img').first().evaluate(img => img.decode());
+  await divider.focus();
+  await divider.press('ArrowRight');
+  assert.equal(await divider.getAttribute('aria-valuenow'), '51');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await text(page, '100%').click();
+  const scroll = page.locator('.compare-scroll');
+  const left = await scroll.evaluate(el => el.scrollLeft);
+  assert.ok(left > 0);
+  const rect = await divider.boundingBox();
+  const y = rect.y + rect.height / 2;
+  await page.mouse.move(rect.x + rect.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width / 2 + 65, y, { steps: 6 });
+  await page.mouse.up();
+  assert.ok(Number(await divider.getAttribute('aria-valuenow')) > 60);
+  assert.equal(await scroll.evaluate(el => el.scrollLeft), left);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await text(page, 'Smart').click();
+  assert.ok(await page.getByRole('switch', { name: 'Deep compression' }).isVisible());
+  assert.equal(await page.locator('.tool-result-row').count(), 0);
+}
+
 async function metadata(page, compressed) {
   await upload(page, '/en/metadata', []);
   assert.ok(await paste(page, photo));
@@ -309,6 +399,8 @@ try {
     console.log('Selection, paste, history shortcuts and logo recovery passed');
     const compressed = await compression(page);
     console.log('Compression: restart, JPEG/PNG/WebP, deletion, ZIP and settings passed');
+    await targetSize(page);
+    console.log('Target size: byte limits, resizing, transparency, animation protection, ZIP and slider passed');
     await metadata(page, compressed);
     console.log('Metadata: Worker, GPS removal, re-upload, partial ZIP and fallback passed');
     await mobile(page);

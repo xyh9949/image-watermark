@@ -8,12 +8,13 @@ interface ObjectUrlImageProps {
   file: Blob;
   alt: string;
   className?: string;
+  onDimensions?: (width: number, height: number) => void;
 }
 
 /**
  * 安全管理本地 Blob Object URL 生命周期的预览组件（在 effect 中创建与销毁，避免并发渲染泄漏）。
  */
-export function ObjectUrlImage({ file, alt, className }: ObjectUrlImageProps) {
+export function ObjectUrlImage({ file, alt, className, onDimensions }: ObjectUrlImageProps) {
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -30,5 +31,7 @@ export function ObjectUrlImage({ file, alt, className }: ObjectUrlImageProps) {
     return <div className={className} aria-hidden="true" />;
   }
 
-  return <img src={url} alt={alt} className={className} />;
+  // 对比预览直接复用已加载图片的尺寸，避免为了显示分辨率再次解码。
+  return <img src={url} alt={alt} className={className} draggable={false} onLoad={onDimensions && (({ currentTarget }) =>
+    onDimensions(currentTarget.naturalWidth, currentTarget.naturalHeight))} />;
 }

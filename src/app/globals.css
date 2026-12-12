@@ -214,6 +214,26 @@
 .tool-panel .ant-checkbox-wrapper { margin:0; }
 .tool-panel .ant-progress { line-height:1; }
 .quality-selector .ant-segmented-item { min-width:0; }
+.tool-control-body .target-presets .ant-radio-button-wrapper { min-width:0; padding-inline:2px; font-size:12px; white-space:nowrap; }
+.compare-window {
+  display:flex; min-height:100px; border-radius:6px; overflow:hidden;
+  background:repeating-conic-gradient(#e9ebef 0 25%,#f6f7f9 0 50%) 0 0 / 20px 20px;
+}
+.compare-frame { container-type:inline-size; flex:none; position:relative; overflow:hidden; margin:auto; user-select:none; }
+.compare-scroll { max-height:54dvh; overflow:auto; scrollbar-width:thin; }
+.compare-frame img { display:block; width:100%; height:100%; pointer-events:none; }
+.compare-frame .ant-slider { position:absolute; inset:0; margin:0; height:100%; padding:0; cursor:ew-resize; }
+.compare-frame[data-actual] .ant-slider { pointer-events:none; }
+.compare-frame .ant-slider-handle { cursor:ew-resize; touch-action:none; pointer-events:auto; }
+.compare-line {
+  position:absolute; inset-block:0; width:2px; background:white; transform:translateX(-50%);
+  box-shadow:0 0 3px rgb(0 0 0 / 55%); pointer-events:none; display:grid; place-items:center;
+}
+.compare-grip {
+  position:absolute; display:grid; place-items:center; width:34px; height:34px; background:white;
+  color:#202124; border-radius:50%; box-shadow:0 1px 5px rgb(0 0 0 / 30%);
+}
+.compare-frame:focus-within .compare-grip { outline:2px solid var(--primary); outline-offset:2px; }
 .tool-control-body .quality-selector .ant-segmented-item-label { display:flex; align-items:center; justify-content:center; white-space:normal; line-height:18px; min-height:64px; padding:8px 4px; font-size:12px; text-overflow:clip; overflow:visible; }
 .faq-collapse .ant-collapse-header { font-size:14px; padding:18px 16px!important; }
 .faq-collapse .ant-collapse-content-box { color:var(--muted-foreground); padding:0 16px 18px!important; }
