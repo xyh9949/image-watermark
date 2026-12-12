@@ -59,7 +59,7 @@ JPEG 和静态 WebP 分别由 MozJPEG、libwebp 编码，PNG 和 APNG 由 OxiPNG
 - 编辑标题、描述、关键词、作者、版权、相机、镜头、拍摄时间、评论和 GPS。
 - 查看高级 EXIF、IPTC、XMP、ICC、PNG、WebP、File、System、Composite 标签。
 - 支持清除全部元数据、清除 GPS、清除选中字段。
-- 支持批量清除元数据并打包下载。
+- 清除后回读成品，校验失败的文件禁止下载，也不会放入批量 ZIP。
 
 **编辑边界：** 展示 ExifTool 能识别的字段，但不保证所有信息都能修改。File、System、ExifTool、Composite 等系统或计算字段只读；其他标签受 ExifTool 和目标格式的写入能力限制，失败字段会显示错误。
 
@@ -127,6 +127,8 @@ npm run dev
 
 ```bash
 npm run verify
+npx playwright install chromium --only-shell
+npm run test:browser
 ```
 
 `verify` 会执行类型检查、零警告 lint、元数据回归测试、生产构建和 HTML smoke 检查。元数据测试使用本地 WASM 和测试图片，不上传文件。
@@ -174,7 +176,8 @@ npm run lint         # ESLint 检查
 npm run type-check   # TypeScript 检查
 npm run test:metadata # 使用本地 WASM 运行元数据回归测试
 npm run smoke:html   # HTML 和 SEO smoke 检查
-npm run verify       # 完整验证
+npm run verify       # 类型、lint、元数据、构建和静态 HTML 验证
+npm run test:browser # 在 verify 后运行，检查浏览器实际下载的图片和 ZIP
 ```
 
 ## 参与贡献

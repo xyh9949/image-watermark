@@ -141,6 +141,8 @@ function visibleText(html) {
 
 for (const page of htmlPages) {
   const html = readRequired(page.file, page.route);
+  const lang = getAttr(html.match(/<html\b[^>]*>/i)?.[0] ?? '', 'lang');
+  if (lang !== (page.english ? 'en' : 'zh-CN')) fail(`${page.route} incorrect HTML language: ${lang}`);
   const meta = readMeta(page.file);
 
   if (meta?.status && meta.status !== 200) {

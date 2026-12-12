@@ -4,12 +4,13 @@
 
 import { WatermarkConfig, ImageInfo } from '../../types';
 import {
-  createTextWatermark,
-  createImageWatermark,
-  createFullscreenWatermark,
+  loadImageToCanvas,
+  replaceWatermarkOnCanvas,
+  exportCanvasAsBlob,
+  clearWatermarks,
   type ExportImageFormat,
 } from '../canvas/fabricUtils';
-import { StaticCanvas, FabricImage } from 'fabric';
+import { StaticCanvas } from 'fabric';
 import {
   parseFileNameTemplate,
   getFileNameWithoutExtension,
@@ -20,19 +21,12 @@ import {
   downloadBlob,
   zipFilesStore,
 } from '../utils/fileHelpers';
-import {
-  adjustWatermarkForImage,
-  ScaledWatermarkConfig,
-  optimizeBatchConfiguration,
-} from './batchScalingUtils';
 
 export interface BatchProcessingOptions {
   watermarkConfig: WatermarkConfig;
   images: ImageInfo[];
   onProgress?: (progress: number, currentImage: string) => void;
-  onImageComplete?: (imageId: string, result: Blob | null) => void;
-  onComplete?: (results: BatchProcessingResult[]) => void;
-  onError?: (error: Error, imageId?: string) => void;
+  signal?: AbortSignal;
   quality?: number; // 输出质量 0-1
   format?: 'png' | 'jpeg' | 'jpg' | 'webp';
   fileNameTemplate?: string;
@@ -73,8 +67,6 @@ function getExtensionForFormat(format: ExportImageFormat | undefined): string {
 export class BatchWatermarkProcessor {
   private canvas: StaticCanvas | null = null;
   private isProcessing = false;
-  private shouldStop = false;
-  private scaledConfig: ScaledWatermarkConfig | null = null;
 
   constructor() {
     this.initializeCanvas();
@@ -107,19 +99,13 @@ export class BatchWatermarkProcessor {
     }
 
     this.isProcessing = true;
-    this.shouldStop = false;
 
     const results: BatchProcessingResult[] = [];
-    const { watermarkConfig, images, onProgress, onImageComplete, onComplete, onError } = options;
-
-    const optimization = optimizeBatchConfiguration(watermarkConfig, images);
-    this.scaledConfig = optimization.optimizedConfig;
+    const { watermarkConfig, images, onProgress, signal } = options;
 
     try {
       for (let i = 0; i < images.length; i++) {
-        if (this.shouldStop) {
-          break;
-        }
+        signal?.throwIfAborted();
 
         const image = images[i];
         const startTime = Date.now();
@@ -128,11 +114,8 @@ export class BatchWatermarkProcessor {
           const progress = Math.round((i / images.length) * 100);
           onProgress?.(progress, image.name);
 
-          const adjustedConfig = this.scaledConfig
-            ? adjustWatermarkForImage(this.scaledConfig)
-            : watermarkConfig;
-
-          const { blob, format } = await this.processImage(image, adjustedConfig, options);
+          const { blob, format } = await this.processImage(image, watermarkConfig, options);
+          signal?.throwIfAborted();
           const processingTime = Date.now() - startTime;
 
           const result: BatchProcessingResult = {
@@ -145,8 +128,8 @@ export class BatchWatermarkProcessor {
           };
 
           results.push(result);
-          onImageComplete?.(image.id, blob);
         } catch (error) {
+          signal?.throwIfAborted();
           const processingTime = Date.now() - startTime;
           const errorMessage = error instanceof Error ? error.message : 'Unknown error';
 
@@ -159,15 +142,10 @@ export class BatchWatermarkProcessor {
           };
 
           results.push(result);
-          onImageComplete?.(image.id, null);
-          onError?.(error instanceof Error ? error : new Error(errorMessage), image.id);
         }
       }
 
       onProgress?.(100, '');
-      onComplete?.(results);
-    } catch (error) {
-      onError?.(error instanceof Error ? error : new Error('Batch processing failed'));
     } finally {
       this.isProcessing = false;
     }
@@ -187,113 +165,24 @@ export class BatchWatermarkProcessor {
       throw new Error('Canvas not available');
     }
 
-    this.canvas.clear();
-
-    const fabricImage = await this.loadImageToCanvas(imageInfo);
-    const imageWidth = fabricImage.getOriginalSize().width || imageInfo.width || 800;
-    const imageHeight = fabricImage.getOriginalSize().height || imageInfo.height || 600;
-
-    // 保持与单张预览画布一致的逻辑尺寸，确保水印视觉比例一致
-    const maxDisplayWidth = 800;
-    const maxDisplayHeight = 600;
-    const scale = Math.min(maxDisplayWidth / imageWidth, maxDisplayHeight / imageHeight, 1);
-
-    const canvasWidth = Math.round(imageWidth * scale);
-    const canvasHeight = Math.round(imageHeight * scale);
-
-    this.canvas.setDimensions({
-      width: canvasWidth,
-      height: canvasHeight,
-    });
-
-    fabricImage.set({
-      scaleX: scale,
-      scaleY: scale,
-      left: 0,
-      top: 0,
-    });
-
-    this.canvas.add(fabricImage);
-
-    if (watermarkConfig.enabled) {
-      await this.applyWatermark(watermarkConfig);
-    }
-
-    this.canvas.renderAll();
-
-    const quality = options.quality ?? 0.92;
+    // 与预览共用底图布局、水印配置和原始像素裁切，不按批内图片面积重写用户设置。
+    await loadImageToCanvas(this.canvas, imageInfo, options.signal);
+    const layer = await replaceWatermarkOnCanvas(this.canvas, watermarkConfig, () => !!options.signal?.aborted);
+    options.signal?.throwIfAborted();
+    if (!layer) throw new Error('Watermark unavailable');
     const format = resolveBatchFormat(imageInfo, options.format);
-    const multiplier = 1 / scale;
-
-    const blob = await this.canvas.toBlob({
-      format,
-      quality: format === 'png' ? 1.0 : quality,
-      multiplier,
-    });
-
-    if (!blob) {
-      throw new Error('Failed to export watermarked image');
-    }
-
+    const blob = await exportCanvasAsBlob(this.canvas, format, options.quality ?? 0.92);
+    if (!blob) throw new Error('Image export failed');
     return { blob, format };
-  }
-
-  private async loadImageToCanvas(imageInfo: ImageInfo): Promise<FabricImage> {
-    const fabricImage = await FabricImage.fromURL(imageInfo.url, {
-      crossOrigin: 'anonymous',
-    });
-
-    fabricImage.set({
-      left: 0,
-      top: 0,
-      originX: 'left',
-      originY: 'top',
-      selectable: false,
-      evented: false,
-    });
-
-    return fabricImage;
-  }
-
-  private async applyWatermark(config: WatermarkConfig): Promise<void> {
-    if (!this.canvas) return;
-
-    const canvasWidth = this.canvas.getWidth();
-    const canvasHeight = this.canvas.getHeight();
-    let watermarkObject = null;
-
-    switch (config.type) {
-      case 'text':
-        watermarkObject = createTextWatermark(config, canvasWidth, canvasHeight);
-        break;
-      case 'image':
-        watermarkObject = await createImageWatermark(config, canvasWidth, canvasHeight);
-        break;
-      case 'fullscreen':
-        watermarkObject = await createFullscreenWatermark(config, canvasWidth, canvasHeight);
-        break;
-    }
-
-    if (watermarkObject) {
-      this.canvas.add(watermarkObject);
-    }
-  }
-
-  stop(): void {
-    this.shouldStop = true;
-  }
-
-  isRunning(): boolean {
-    return this.isProcessing;
   }
 
   dispose(): void {
     if (this.canvas) {
+      clearWatermarks(this.canvas);
       void this.canvas.dispose().catch(() => undefined);
       this.canvas = null;
     }
     this.isProcessing = false;
-    this.shouldStop = true;
   }
 }
 
@@ -303,8 +192,10 @@ export class BatchWatermarkProcessor {
 export async function downloadBatchResults(
   results: BatchProcessingResult[],
   zipName?: string,
-  fileNameTemplate?: string
+  fileNameTemplate?: string,
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   const successResults = results.filter((r): r is BatchProcessingResult & { blob: Blob } => Boolean(r.success && r.blob));
 
   if (successResults.length === 0) {
@@ -322,7 +213,7 @@ export async function downloadBatchResults(
     return;
   }
 
-  await downloadAsZip(successResults, zipName, template);
+  await downloadAsZip(successResults, zipName, template, signal);
 }
 
 /**
@@ -331,27 +222,25 @@ export async function downloadBatchResults(
 async function downloadAsZip(
   results: Array<BatchProcessingResult & { blob: Blob }>,
   zipName?: string,
-  fileNameTemplate?: string
+  fileNameTemplate?: string,
+  signal?: AbortSignal,
 ): Promise<void> {
-  const files: Record<string, Uint8Array> = {};
+  const files: Record<string, Blob> = {};
   const usedNames = new Set<string>();
   const template = fileNameTemplate || DEFAULT_FILENAME_TEMPLATE;
 
   for (let i = 0; i < results.length; i++) {
+    signal?.throwIfAborted();
     const result = results[i];
-    const arrayBuffer = await result.blob.arrayBuffer();
     const nameWithoutExt = getFileNameWithoutExtension(result.imageName);
     const generatedName = parseFileNameTemplate(template, nameWithoutExt, i + 1);
     const extension = getExtensionForFormat(result.format);
     const safeFileName = dedupeFileName(`${generatedName}${extension}`, usedNames);
-    files[safeFileName] = new Uint8Array(arrayBuffer);
+    files[safeFileName] = result.blob;
   }
 
-  const zipBlob = await zipFilesStore(files);
+  const zipBlob = await zipFilesStore(files, signal);
+  signal?.throwIfAborted();
   const finalZipName = zipName || `watermarked-images-${new Date().toISOString().slice(0, 10)}.zip`;
   downloadBlob(zipBlob, finalZipName);
-}
-
-export function createBatchProcessor(): BatchWatermarkProcessor {
-  return new BatchWatermarkProcessor();
 }

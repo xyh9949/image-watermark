@@ -38,7 +38,7 @@ interface UseCanvasReturn {
   watermarks: FabricWatermarkObject[];
 
   // 图片操作
-  loadImage: (imageInfo: ImageInfo) => Promise<void>;
+  loadImage: (imageInfo: ImageInfo, signal: AbortSignal) => Promise<void>;
   clearImage: () => void;
 
   // 水印操作
@@ -197,11 +197,12 @@ export function useCanvas(options: UseCanvasOptions = {}): UseCanvasReturn {
   }, [canvas]);
 
   // 加载图片并同步适配容器尺寸，避免切图时先以原始像素闪现再缩放
-  const loadImage = useCallback(async (imageInfo: ImageInfo) => {
+  const loadImage = useCallback(async (imageInfo: ImageInfo, signal: AbortSignal) => {
     if (!canvas) return;
 
     lastCssSizeRef.current = null;
-    const image = await loadImageToCanvas(canvas, imageInfo);
+    const image = await loadImageToCanvas(canvas, imageInfo, signal);
+    signal.throwIfAborted();
     try {
       fitToContainer();
     } catch {}

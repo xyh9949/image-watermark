@@ -36,6 +36,11 @@ function getWorker(): Worker | null {
       const response = event.data;
       const pending = pendingCalls.get(response.id);
       if (!pending) return;
+      if (!response.ok && response.unavailable) {
+        workerUnavailable = true;
+        resetWorker(response.error);
+        return;
+      }
       pendingCalls.delete(response.id);
       if (response.ok) {
         pending.resolve(response.data);
@@ -48,6 +53,7 @@ function getWorker(): Worker | null {
       resetWorker('Metadata worker encountered a runtime error.');
     };
     worker.onmessageerror = () => {
+      workerUnavailable = true;
       resetWorker('Metadata worker failed to deserialize response.');
     };
     workerInstance = worker;
@@ -78,7 +84,12 @@ async function callWorker<T>(payload: RequestPayload, fallback: () => Promise<T>
         }
       },
     });
-    worker.postMessage({ ...payload, id } as MetadataWorkerRequest);
+    try {
+      worker.postMessage({ ...payload, id } as MetadataWorkerRequest);
+    } catch {
+      workerUnavailable = true;
+      resetWorker('Metadata worker could not receive the request');
+    }
   });
 }
 

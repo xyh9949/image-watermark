@@ -23,18 +23,18 @@ export function useImageUpload(locale: Locale, { maxFiles = Infinity, disabled =
       return;
     }
 
-    const validationResults = await validateFiles(files);
+    const validationResults = await validateFiles(files, locale);
     const errors: string[] = [];
     const warnings: string[] = [];
     const validFiles: File[] = [];
 
-    Object.entries(validationResults).forEach(([filename, result]) => {
+    validationResults.forEach((result, index) => {
+      const file = files[index];
       if (result.isValid) {
-        const file = files.find((file) => file.name === filename);
-        if (file) validFiles.push(file);
+        validFiles.push(file);
         warnings.push(...result.warnings);
       } else {
-        errors.push(`${filename}: ${result.errors.join(', ')}`);
+        errors.push(`${file.name}: ${result.errors.join(', ')}`);
       }
     });
 
@@ -49,7 +49,7 @@ export function useImageUpload(locale: Locale, { maxFiles = Infinity, disabled =
         setValidationErrors([labels.uploadFailed(error instanceof Error ? error.message : labels.unknownError)]);
       }
     }
-  }, [disabled, isUploading, maxFiles, addImages, getImageCount, labels]);
+  }, [disabled, isUploading, maxFiles, addImages, getImageCount, labels, locale]);
 
   const clearMessages = useCallback(() => {
     setValidationErrors([]);

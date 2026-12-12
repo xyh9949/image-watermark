@@ -1,4 +1,4 @@
-import { CompressWorkspace } from './CompressWorkspace';
+import { CompressWorkspace } from '@/app/compress/CompressWorkspace';
 import { ToolGeoSection } from '@/components/ToolGeoSection';
 import { getCopy } from '@/app/lib/i18n';
 

@@ -10,7 +10,7 @@ import { Progress } from '@/components/ui/progress';
 import { Switch } from '@/components/ui/switch';
 import { Play, Square } from 'lucide-react';
 import { useWatermarkStore, useImageStore } from '@/app/lib/stores';
-import type { BatchWatermarkProcessor, BatchProcessingResult } from '@/app/lib/watermark/batchProcessor';
+import { hasWatermark } from '@/app/lib/watermark/hasWatermark';
 import { generatePreviewFileName, DEFAULT_FILENAME_TEMPLATE, isValidTemplate } from '@/app/lib/utils/renamingUtils';
 import { DEFAULT_LOCALE, getCopy, type Locale } from '@/app/lib/i18n';
 import { TextWatermarkPanel } from './TextWatermarkPanel';
@@ -42,22 +42,14 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingProgress, setProcessingProgress] = useState(0);
   const [currentProcessingImage, setCurrentProcessingImage] = useState('');
-  const [processingResults, setProcessingResults] = useState<BatchProcessingResult[]>([]);
+  const [summary, setSummary] = useState<{ success: number; total: number } | null>(null);
   const [processingError, setProcessingError] = useState<string | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
   const [fileNameTemplate, setFileNameTemplate] = useState(DEFAULT_FILENAME_TEMPLATE);
 
-  const processorRef = useRef<BatchWatermarkProcessor | null>(null);
-  const mountedRef = useRef(true);
+  const taskRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      processorRef.current?.dispose();
-      processorRef.current = null;
-    };
-  }, []);
+  useEffect(() => () => taskRef.current?.abort(), []);
 
   const labels = getCopy(locale).watermarkControls;
   const workspace = getCopy(locale).workspace;
@@ -89,62 +81,55 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
   ]);
 
   const handleStartProcessing = async () => {
-    if (imageCount === 0 || !currentConfig.enabled) return;
-
+    if (!imageCount || !hasWatermark(currentConfig) || taskRef.current) return;
+    const task = new AbortController();
+    taskRef.current = task;
     setIsProcessing(true);
     setProcessingProgress(0);
     setCurrentProcessingImage('');
     setProcessingError(null);
-    setProcessingResults([]);
+    setSummary(null);
 
     try {
-      if (!processorRef.current) {
-        const { BatchWatermarkProcessor } = await import('@/app/lib/watermark/batchProcessor');
-        if (!mountedRef.current) return;
-        processorRef.current = new BatchWatermarkProcessor();
+      const { BatchWatermarkProcessor, downloadBatchResults } = await import('@/app/lib/watermark/batchProcessor');
+      task.signal.throwIfAborted();
+      const processor = new BatchWatermarkProcessor();
+      try {
+        const results = await processor.processBatch({
+          watermarkConfig: currentConfig,
+          images,
+          signal: task.signal,
+          onProgress: (progress, name) => {
+            if (task.signal.aborted) return;
+            setProcessingProgress(progress);
+            setCurrentProcessingImage(name);
+          },
+        });
+        task.signal.throwIfAborted();
+        // 只保存计数。下载后释放整批 Blob，取消的任务不打包半成品。
+        const success = results.filter((result) => result.success).length;
+        setSummary({ success, total: results.length });
+        if (!success) throw new Error(labels.processFailed);
+        await downloadBatchResults(results, undefined, fileNameTemplate, task.signal).catch(() => {
+          if (!task.signal.aborted) setProcessingError(labels.downloadFailed);
+        });
+      } finally {
+        processor.dispose();
       }
-
-      const processor = processorRef.current;
-
-      await processor.processBatch({
-        watermarkConfig: currentConfig,
-        images,
-        onProgress: (progress, imageName) => {
-          if (!mountedRef.current) return;
-          setProcessingProgress(progress);
-          setCurrentProcessingImage(imageName);
-        },
-        onComplete: async (results) => {
-          if (!mountedRef.current) return;
-          setProcessingResults(results);
-          setIsProcessing(false);
-
-          try {
-            const { downloadBatchResults } = await import('@/app/lib/watermark/batchProcessor');
-            await downloadBatchResults(results, undefined, fileNameTemplate);
-          } catch {
-            if (mountedRef.current) {
-              setProcessingError(labels.downloadFailed);
-            }
-          }
-        },
-        onError: (error) => {
-          if (mountedRef.current) {
-            setProcessingError(error.message);
-          }
-        },
-        quality: 0.92,
-      });
-    } catch (error) {
-      if (mountedRef.current) {
-        setProcessingError(error instanceof Error ? error.message : labels.processFailed);
+    } catch {
+      if (!task.signal.aborted) setProcessingError(labels.processFailed);
+    } finally {
+      if (taskRef.current === task && !task.signal.aborted) {
+        taskRef.current = null;
         setIsProcessing(false);
       }
     }
   };
 
   const handleStopProcessing = () => {
-    processorRef.current?.stop();
+    taskRef.current?.abort();
+    taskRef.current = null;
+    setSummary(null);
     setIsProcessing(false);
   };
 
@@ -288,17 +273,17 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
           <AntAlert type="error" title={processingError} showIcon />
         )}
 
-        {processingResults.length > 0 && !isProcessing && (
+        {summary && !isProcessing && (
           <div className="text-sm space-y-1">
             <div className="flex items-center justify-between">
               <span>{labels.completed}</span>
               <span className="text-primary">
-                {processingResults.filter((r) => r.success).length}/{processingResults.length}
+                {summary.success}/{summary.total}
               </span>
             </div>
-            {processingResults.some((r) => !r.success) && (
+            {summary.success < summary.total && (
               <p className="text-xs text-destructive">
-                {labels.failedCount(processingResults.filter((r) => !r.success).length)}
+                {labels.failedCount(summary.total - summary.success)}
               </p>
             )}
           </div>
@@ -308,7 +293,7 @@ export function WatermarkControls({ className = '', locale = DEFAULT_LOCALE }: W
           {!isProcessing ? (
             <Button
               className="w-full"
-              disabled={!currentConfig.enabled || imageCount === 0}
+              disabled={!hasWatermark(currentConfig) || imageCount === 0}
               onClick={handleStartProcessing}
             >
               <Play className="h-4 w-4 mr-2" />

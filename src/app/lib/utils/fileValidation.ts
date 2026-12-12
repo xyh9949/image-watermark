@@ -1,4 +1,5 @@
 // 文件验证工具函数
+import { getCopy, type Locale } from '../i18n';
 import { formatFileSize } from './fileHelpers';
 
 export { formatFileSize };
@@ -23,7 +24,6 @@ export const SUPPORTED_EXTENSIONS = [
 
 // 文件大小限制（字节）
 export const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
-export const MIN_FILE_SIZE = 1024; // 1KB
 
 // 图片尺寸限制
 export const MAX_IMAGE_DIMENSION = 8000; // 8000px
@@ -44,146 +44,37 @@ export interface FileInfo {
   lastModified: number;
 }
 
-/**
- * 验证文件类型
- */
-export function validateFileType(file: File): ValidationResult {
-  const result: ValidationResult = {
-    isValid: true,
-    errors: [],
-    warnings: []
-  };
-
-  // 检查MIME类型
-  if (!SUPPORTED_IMAGE_TYPES.includes(file.type as typeof SUPPORTED_IMAGE_TYPES[number])) {
-    result.isValid = false;
-    result.errors.push(`不支持的文件类型: ${file.type}`);
-  }
-
-  // 检查文件扩展名
+// 小于 1 KB 的图标也可能是有效图片，以能否解码和实际像素尺寸为准。
+async function validateFile(file: File, locale: Locale): Promise<ValidationResult> {
+  const labels = getCopy(locale).upload;
+  const failure = (reason: string) => ({ isValid: false, errors: [reason], warnings: [] });
   const extension = getFileExtension(file.name).toLowerCase();
-  if (!SUPPORTED_EXTENSIONS.includes(extension as typeof SUPPORTED_EXTENSIONS[number])) {
-    result.isValid = false;
-    result.errors.push(`不支持的文件扩展名: ${extension}`);
+  if (!isImageFile(file) || !SUPPORTED_EXTENSIONS.some((ext) => ext === extension)) {
+    return failure(labels.unsupported);
   }
-
-  return result;
-}
-
-/**
- * 验证文件大小
- */
-export function validateFileSize(file: File): ValidationResult {
-  const result: ValidationResult = {
-    isValid: true,
-    errors: [],
-    warnings: []
-  };
-
-  if (file.size > MAX_FILE_SIZE) {
-    result.isValid = false;
-    result.errors.push(`文件过大: ${formatFileSize(file.size)}，最大支持 ${formatFileSize(MAX_FILE_SIZE)}`);
-  }
-
-  if (file.size < MIN_FILE_SIZE) {
-    result.isValid = false;
-    result.errors.push(`文件过小: ${formatFileSize(file.size)}，最小需要 ${formatFileSize(MIN_FILE_SIZE)}`);
-  }
-
-  // 大文件警告
-  if (file.size > 10 * 1024 * 1024) { // 10MB
-    result.warnings.push(`文件较大 (${formatFileSize(file.size)})，处理可能需要更长时间`);
-  }
-
-  return result;
-}
-
-/**
- * 验证图片尺寸
- */
-export function validateImageDimensions(width: number, height: number): ValidationResult {
-  const result: ValidationResult = {
-    isValid: true,
-    errors: [],
-    warnings: []
-  };
-
-  if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION) {
-    result.isValid = false;
-    result.errors.push(`图片尺寸过大: ${width}x${height}，最大支持 ${MAX_IMAGE_DIMENSION}x${MAX_IMAGE_DIMENSION}`);
-  }
-
-  if (width < MIN_IMAGE_DIMENSION || height < MIN_IMAGE_DIMENSION) {
-    result.isValid = false;
-    result.errors.push(`图片尺寸过小: ${width}x${height}，最小需要 ${MIN_IMAGE_DIMENSION}x${MIN_IMAGE_DIMENSION}`);
-  }
-
-  // 超高分辨率警告
-  if (width * height > 16000000) { // 16MP
-    result.warnings.push(`图片分辨率很高 (${width}x${height})，处理可能消耗较多资源`);
-  }
-
-  return result;
-}
-
-/**
- * 综合验证文件
- */
-export async function validateFile(file: File): Promise<ValidationResult> {
-  const result: ValidationResult = {
-    isValid: true,
-    errors: [],
-    warnings: []
-  };
-
-  // 验证文件类型
-  const typeValidation = validateFileType(file);
-  result.errors.push(...typeValidation.errors);
-  result.warnings.push(...typeValidation.warnings);
-
-  // 验证文件大小
-  const sizeValidation = validateFileSize(file);
-  result.errors.push(...sizeValidation.errors);
-  result.warnings.push(...sizeValidation.warnings);
-
-  // 如果基础验证失败，直接返回
-  if (result.errors.length > 0) {
-    result.isValid = false;
-    return result;
-  }
-
-  // 验证图片尺寸（需要加载图片）
+  if (file.size > MAX_FILE_SIZE) return failure(labels.tooLarge(formatFileSize(MAX_FILE_SIZE)));
   try {
-    const dimensions = await getImageDimensions(file);
-    const dimensionValidation = validateImageDimensions(dimensions.width, dimensions.height);
-    result.errors.push(...dimensionValidation.errors);
-    result.warnings.push(...dimensionValidation.warnings);
+    const { width, height } = await getImageDimensions(file);
+    if (Math.min(width, height) < MIN_IMAGE_DIMENSION || Math.max(width, height) > MAX_IMAGE_DIMENSION) {
+      return failure(labels.invalidSize(MIN_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION));
+    }
+    const large = file.size > 10 * 1024 * 1024 || width * height > 16_000_000;
+    return { isValid: true, errors: [], warnings: large ? [labels.largeImage] : [] };
   } catch {
-    result.errors.push('无法读取图片信息，可能文件已损坏');
+    return failure(labels.unreadable);
   }
-
-  result.isValid = result.errors.length === 0;
-  return result;
 }
 
-/**
- * 有限并发批量验证文件，避免大批量上传串行解码阻塞
- */
-export async function validateFiles(files: File[]): Promise<Record<string, ValidationResult>> {
-  const results: Record<string, ValidationResult> = {};
-  const concurrency = Math.min(4, files.length);
+// 按原索引收集并发结果，避免同名覆盖和解码速度改变批量命名顺序。
+export async function validateFiles(files: File[], locale: Locale): Promise<ValidationResult[]> {
+  const results = new Array<ValidationResult>(files.length);
   let nextIndex = 0;
-
-  await Promise.all(
-    Array.from({ length: concurrency }, async () => {
-      while (nextIndex < files.length) {
-        const file = files[nextIndex];
-        nextIndex += 1;
-        results[file.name] = await validateFile(file);
-      }
-    })
-  );
-
+  await Promise.all(Array.from({ length: Math.min(3, files.length) }, async () => {
+    while (nextIndex < files.length) {
+      const index = nextIndex++;
+      results[index] = await validateFile(files[index], locale);
+    }
+  }));
   return results;
 }
 

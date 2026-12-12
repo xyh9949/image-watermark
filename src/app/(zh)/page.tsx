@@ -1,4 +1,4 @@
-import { WatermarkWorkspace } from './WatermarkWorkspace';
+import { WatermarkWorkspace } from '@/app/WatermarkWorkspace';
 import { ToolGeoSection } from '@/components/ToolGeoSection';
 import { getCopy } from '@/app/lib/i18n';
 

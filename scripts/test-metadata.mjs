@@ -85,6 +85,7 @@ test('parallel reads and writes do not mix metadata or wedge the engine after a 
   const cleared = await engine.clearMetadata(results[0].file);
   assert.equal(cleared.success, true, cleared.error);
   const cleanTags = await engine.readMetadata(cleared.file);
+  assert.equal(engine.hasRemainingMetadata(cleanTags, 'all'), false);
   assert.equal(cleanTags.some((item) => item.name === 'Title'), false);
   assert.ok(cleanTags.filter((item) => ['System', 'File', 'Composite'].includes(item.group)).every((item) => !item.editable));
   const gps = await engine.writeMetadataEntries(png(), {
@@ -93,10 +94,15 @@ test('parallel reads and writes do not mix metadata or wedge the engine after a 
   });
   assert.equal(gps.success, true, gps.error);
   const gpsTags = await engine.readMetadata(gps.file);
+  assert.equal(engine.hasRemainingMetadata(gpsTags, 'gps'), true);
+  assert.equal(engine.hasRemainingMetadata(gpsTags, 'selected', ['XMP-exif:GPSLatitude']), true);
   assert.ok(gpsTags.some((item) => item.name === 'GPSLatitude'));
   const withoutGps = await engine.clearGps(gps.file);
   assert.equal(withoutGps.success, true, withoutGps.error);
   const remainingTags = await engine.readMetadata(withoutGps.file);
+  assert.equal(engine.hasRemainingMetadata(remainingTags, 'gps'), false);
+  assert.equal(engine.hasRemainingMetadata(remainingTags, 'selected', ['XMP-exif:GPSLatitude']), false);
+  assert.equal(engine.hasRemainingMetadata(remainingTags, 'all'), true);
   assert.equal(remainingTags.some((item) => item.name.startsWith('GPS')), false);
   assert.equal(remainingTags.find((item) => item.name === 'Title')?.displayValue, 'Retained title');
 });

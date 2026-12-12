@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.1 - 2026-12-12
+
+- Restore the metadata Worker and default compression in production builds. Re-read cleared metadata before download and omit unverified files from ZIP archives.
+- Keep same-name uploads, guard against stale previews and missing watermarks, and use identical sizing and rendering for single and batch exports.
+- Discard obsolete compression results on removal or setting changes, isolate cancelled jobs, and build ZIP archives in chunks.
+- Serve localized document languages, translate upload errors, and confirm language switches with local files.
+- Update Next.js and ws, and test real Chromium downloads in CI.
+
 ## 1.6.0 - 2026-11-18
 
 - Add optional deep compression for JPEG screenshots and product images with detected text. It tries one additional MozJPEG encode and compares overall and original-resolution text samples before using a smaller result.

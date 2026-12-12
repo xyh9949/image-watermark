@@ -20,26 +20,40 @@ export function createImageCompressor(locale: Locale) {
   const copy = getCopy(locale).compress.page;
   let worker: Worker | undefined;
 
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   const dispose = () => {
+    lifetime.abort();
     worker?.terminate();
     worker = undefined;
   };
 
   const encode = (request: CodecRequest) => new Promise<CodecResult>((resolve, reject) => {
+    // 取消后结束等待中的 Promise；元数据处理晚于取消返回时，也不再创建 Worker。
+    signal.throwIfAborted();
     worker ??= new Worker(new URL('./compression.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (event: MessageEvent<CodecResult>) => resolve(event.data);
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    worker.onmessage = (event: MessageEvent<CodecResult>) => {
+      signal.removeEventListener('abort', abort);
+      resolve(event.data);
+    };
     worker.onerror = worker.onmessageerror = () => {
-      dispose();
+      signal.removeEventListener('abort', abort);
+      worker?.terminate();
+      worker = undefined;
       reject(new Error(copy.compressionFailed));
     };
     worker.postMessage(request);
   });
 
   async function compress(original: File, settings: CompressionSettings) {
+    signal.throwIfAborted();
     const outputs = { type: original.type, lastModified: original.lastModified };
     let originalEncoding = original;
     if (settings.removeMetadata) {
       const { stripCompressionMetadataAsync } = await import('@/app/lib/metadata/metadataWorkerClient');
+      signal.throwIfAborted();
       const result = await stripCompressionMetadataAsync(original);
       // 清理失败时禁止将带有隐私信息的原件作为回退结果提供下载。
       if (!result.success || !result.file) throw new Error(copy.metadataFailed);
@@ -65,9 +79,11 @@ export function createImageCompressor(locale: Locale) {
       } = await import('@/app/lib/metadata/metadataWorkerClient');
       // 仅读取原图可写元数据一次，复用于基线与深度候选文件，避免重复执行 ExifTool 解析。
       const writableEntries = await readWritableMetadataEntriesAsync(original).catch(() => null);
+      signal.throwIfAborted();
       if (!writableEntries) return { file: originalEncoding, warning: copy.metadataFallback };
 
       const metadata = await writeMetadataEntriesAsync(candidate, writableEntries, 'compressed').catch(() => null);
+      signal.throwIfAborted();
       if (!metadata?.success || !metadata.file) return { file: originalEncoding, warning: copy.metadataFallback };
       candidate = new File([metadata.file], original.name, outputs);
       if (metadata.failedTags.length) warning = copy.metadataPartial;

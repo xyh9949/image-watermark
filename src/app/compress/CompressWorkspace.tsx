@@ -230,7 +230,7 @@ function CompressionControlPanel({
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label className="text-sm">{labels.quality}</Label>
-              <Segmented block className="quality-selector" aria-label={labels.quality} disabled={isProcessing}
+              <Segmented block className="quality-selector" aria-label={labels.quality} disabled={isProcessing || isDownloading}
                 value={settings.quality} onChange={(quality) => onSettingsChange({ ...settings, quality })}
                 options={(['high', 'medium', 'low'] as const).map((quality) => ({ value: quality, label: labels[quality] }))} />
             </div>
@@ -241,7 +241,7 @@ function CompressionControlPanel({
                 <Switch
                   id="remove-metadata"
                   aria-describedby="compression-metadata-policy"
-                  disabled={isProcessing}
+                  disabled={isProcessing || isDownloading}
                   checked={settings.removeMetadata}
                   onCheckedChange={(checked) =>
                     onSettingsChange({ ...settings, removeMetadata: checked })
@@ -257,7 +257,7 @@ function CompressionControlPanel({
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor="deep-compression" className="text-sm">{labels.deepCompression}</Label>
                 <Switch id="deep-compression" aria-describedby="deep-compression-policy"
-                  disabled={isProcessing} checked={settings.deepCompression}
+                  disabled={isProcessing || isDownloading} checked={settings.deepCompression}
                   onCheckedChange={(checked) => onSettingsChange({ ...settings, deepCompression: checked })} />
               </div>
               <p id="deep-compression-policy" className="text-xs leading-5 text-muted-foreground">
@@ -279,7 +279,7 @@ function CompressionControlPanel({
             variant={completedResults.length > 0 ? 'outline' : 'default'}
             size="lg"
             onClick={onStartCompression}
-            disabled={files.length === 0}
+            disabled={files.length === 0 || isDownloading}
           >
             <PackageOpen className="w-4 h-4 mr-2" />
             {labels.start(files.length)}
@@ -476,7 +476,6 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
     deepCompression: false,
   });
 
-  const cancelledRef = useRef(false);
   const mountedRef = useRef(true);
   const compressorRef = useRef<ReturnType<typeof createImageCompressor> | null>(null);
 
@@ -485,7 +484,6 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      cancelledRef.current = true;
       compressorRef.current?.dispose();
       compressorRef.current = null;
     };
@@ -501,11 +499,11 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
   }, []);
 
   const compressFile = async (
-    file: File,
+    { id, file }: UploadedFileItem,
     compressor: ReturnType<typeof createImageCompressor>
   ): Promise<CompressedFile> => {
     const baseResult = {
-      id: safeUUID(),
+      id,
       originalFile: file,
       originalSize: file.size,
     };
@@ -534,16 +532,14 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
   };
 
   const stopCompression = useCallback(() => {
-    cancelledRef.current = true;
     compressorRef.current?.dispose();
     compressorRef.current = null;
     setIsProcessing(false);
   }, []);
 
   const startCompression = async () => {
-    if (files.length === 0) return;
+    if (files.length === 0 || compressorRef.current || isDownloading) return;
 
-    cancelledRef.current = false;
     setIsProcessing(true);
     setProgress(0);
     setResults([]);
@@ -552,10 +548,11 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
     compressorRef.current = compressor;
     try {
       const newResults: CompressedFile[] = [];
-      for (const [index, { file }] of files.entries()) {
-        if (cancelledRef.current || !mountedRef.current) break;
-        const result = await compressFile(file, compressor);
-        if (cancelledRef.current || !mountedRef.current) break;
+      // 用本批实例识别结果，避免停止后立即重启时旧任务回写新一批的进度和文件。
+      for (const [index, item] of files.entries()) {
+        if (compressorRef.current !== compressor) break;
+        const result = await compressFile(item, compressor);
+        if (compressorRef.current !== compressor) break;
         newResults.push(result);
         setResults([...newResults]);
         setProgress(((index + 1) / files.length) * 100);
@@ -564,9 +561,7 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
       if (compressorRef.current === compressor) {
         compressor.dispose();
         compressorRef.current = null;
-      }
-      if (mountedRef.current) {
-        setIsProcessing(false);
+        if (mountedRef.current) setIsProcessing(false);
       }
     }
   };
@@ -591,17 +586,16 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
     setIsDownloading(true);
 
     try {
-      const zipFiles: Record<string, Uint8Array> = {};
+      const zipFiles: Record<string, Blob> = {};
       for (const [index, result] of completedFiles.entries()) {
-        const arrayBuffer = await result.compressedFile.arrayBuffer();
-        zipFiles[`${String(index + 1).padStart(2, '0')}_${result.compressedFile.name}`] = new Uint8Array(arrayBuffer);
+        zipFiles[`${String(index + 1).padStart(2, '0')}_${result.compressedFile.name}`] = result.compressedFile;
       }
 
       const zipBlob = await zipFilesStore(zipFiles);
-      downloadBlob(zipBlob, `compressed_images_${new Date().toISOString().slice(0, 10)}.zip`);
+      if (mountedRef.current) downloadBlob(zipBlob, `compressed_images_${new Date().toISOString().slice(0, 10)}.zip`);
     } catch (error) {
       console.error('批量下载失败:', error);
-      for (let i = 0; i < completedFiles.length; i++) {
+      for (let i = 0; mountedRef.current && i < completedFiles.length; i++) {
         downloadFile(completedFiles[i]);
         if (i < completedFiles.length - 1) {
           await new Promise((resolve) => setTimeout(resolve, 500));
@@ -622,6 +616,14 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
 
   const removeFile = (id: string) => {
     setFiles((prev) => prev.filter((item) => item.id !== id));
+    setResults((prev) => prev.filter((result) => result.id !== id));
+  };
+
+  // 设置变化时原结果的画质与隐私策略不再匹配，禁止继续下载。
+  const changeSettings = (next: CompressionSettings) => {
+    setSettings(next);
+    setResults([]);
+    setProgress(0);
   };
 
   return (
@@ -629,7 +631,7 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
       title={getCopy(locale).workspace.compressTitle}
       fileCount={files.length}
       locale={locale}
-      busy={isProcessing}
+      busy={isProcessing || isDownloading}
       panels={[
         {
           id: 'upload',
@@ -640,7 +642,7 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
               onDrop={onDrop}
               onClear={clearFiles}
               onRemoveFile={removeFile}
-              isProcessing={isProcessing}
+              isProcessing={isProcessing || isDownloading}
               locale={locale}
             />
           ),
@@ -653,7 +655,7 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
               results={results}
               onDownloadFile={downloadFile}
               onDrop={onDrop}
-              isProcessing={isProcessing}
+              isProcessing={isProcessing || isDownloading}
               locale={locale}
             />
           ),
@@ -664,7 +666,7 @@ export function CompressWorkspace({ locale }: { locale: Locale }) {
           content: (
             <CompressionControlPanel
               settings={settings}
-              onSettingsChange={setSettings}
+              onSettingsChange={changeSettings}
               files={files}
               results={results}
               isProcessing={isProcessing}

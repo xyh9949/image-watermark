@@ -5,11 +5,22 @@ import {
   clearGps,
   clearMetadata,
   clearSelectedMetadata,
+  hasFetchedWasm,
   readMetadata,
   readWritableMetadataEntries,
   stripCompressionMetadata,
   writeMetadataEntries,
 } from './exifToolEngine';
+
+// ZeroPerl 1.0.10 仅用这两个全局名判断能否调用传入的 fetch，否则会加载 node:fs。
+// 仅在这个专用 Worker 中声明标记，不修改依赖源码，也不访问 DOM。
+// 不使用 typeof window：生产打包时可能被常量折叠，必须检查实际运行环境。
+if (!('window' in globalThis) && !('document' in globalThis)) {
+  Object.defineProperties(globalThis, {
+    window: { value: globalThis },
+    document: { value: Object.freeze({}) },
+  });
+}
 
 export type MetadataWorkerRequest =
   | { id: number; action: 'readMetadata'; file: File }
@@ -22,7 +33,7 @@ export type MetadataWorkerRequest =
 
 export type MetadataWorkerResponse =
   | { id: number; ok: true; data: unknown }
-  | { id: number; ok: false; error: string };
+  | { id: number; ok: false; error: string; unavailable: boolean };
 
 self.addEventListener('message', async (event: MessageEvent<MetadataWorkerRequest>) => {
   const request = event.data;
@@ -53,12 +64,17 @@ self.addEventListener('message', async (event: MessageEvent<MetadataWorkerReques
         break;
     }
 
+    // 写入 API 可能将初始化异常封装成失败结果，而不是直接抛出。
+    if (!hasFetchedWasm() && data && typeof data === 'object' && 'success' in data && !data.success) {
+      throw new Error('Metadata engine unavailable');
+    }
     const response: MetadataWorkerResponse = { id: request.id, ok: true, data };
     self.postMessage(response);
   } catch (error) {
     const response: MetadataWorkerResponse = {
       id: request.id,
       ok: false,
+      unavailable: !hasFetchedWasm(),
       error: error instanceof Error ? error.message : 'Metadata worker failed.',
     };
     self.postMessage(response);

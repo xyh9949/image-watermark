@@ -1,6 +1,6 @@
 import { ReactNode } from 'react';
 import type { Metadata } from 'next';
-import { OG_IMAGE_URL, SITE_NAME, SITE_URL } from '../lib/site';
+import { OG_IMAGE_URL, SITE_NAME, SITE_URL } from '@/app/lib/site';
 
 export const metadata: Metadata = {
   title: '图片 EXIF / 元数据查看编辑工具 - 免费在线清除 GPS 和修改元数据',

@@ -51,6 +51,12 @@ type ExifToolJsonRow = Record<string, unknown>;
 type ExifToolModule = typeof import('@uswriting/exiftool');
 
 let exifToolPromise: Promise<ExifToolModule> | null = null;
+let wasmFetched = false;
+
+// 区分引擎启动失败与单个文件的读写错误，避免坏文件触发整批回退。
+export function hasFetchedWasm() {
+  return wasmFetched;
+}
 let operationQueue: Promise<unknown> = Promise.resolve();
 
 // ExifTool 共享 WASM 实例、临时文件和输出缓冲，必须串行访问；失败不能阻塞后续任务。
@@ -71,7 +77,10 @@ function loadExifTool() {
 async function fetchWasmAsset(...args: unknown[]) {
   const [input, init] = args;
   const shouldUsePublicAsset = typeof input === 'string' && input.endsWith('zeroperl.wasm');
-  return fetch(shouldUsePublicAsset ? WASM_ASSET_PATH : input as RequestInfo | URL, init as RequestInit | undefined);
+  const response = await fetch(shouldUsePublicAsset ? WASM_ASSET_PATH : input as RequestInfo | URL, init as RequestInit | undefined);
+  if (!response.ok) throw new Error('Metadata engine unavailable');
+  wasmFetched = true;
+  return response;
 }
 
 export function isSupportedMetadataFile(file: File) {
@@ -105,7 +114,11 @@ async function readMetadataInternal(file: File): Promise<MetadataTag[]> {
     throw new Error(result.error || 'ExifTool could not read metadata from this file.');
   }
 
-  const row = result.data[0] ?? {};
+  // 空结果或解析错误不代表字段已清空；有效图片应至少具有文件类型。
+  const row = result.data[0];
+  if (!row?.['File:FileType'] || row['ExifTool:Error']) {
+    throw new Error(String(row?.['ExifTool:Error'] || 'Missing file type'));
+  }
   return Object.entries(row)
     .map(([rawKey, value]) => createMetadataTag(rawKey, value))
     .sort((a, b) => {
@@ -222,6 +235,17 @@ export function stripCompressionMetadata(file: File): Promise<MetadataWriteResul
     '-all=', '--icc_profile:all', '-Trailer:All=', '-tagsFromFile', '@',
     '-IFD0:Orientation', '-ExifIFD:ColorSpace', '-InteropIFD:InteropIndex', '-q', '-q',
   ], 'compressed');
+}
+
+// 仅核对清除目标，不能把尺寸、格式等由文件结构推导的属性当成隐私残留。
+export function hasRemainingMetadata(tags: MetadataTag[], mode: 'all' | 'gps' | 'selected', keys: string[] = []) {
+  return tags.some((tag) => {
+    if (mode === 'selected') return keys.includes(tag.key);
+    if (/^GPS/i.test(tag.name) || tag.key.startsWith('GPS:')) return true;
+    if (mode === 'gps') return false;
+    return ['EXIF', 'XMP', 'IPTC', 'ICC'].includes(tag.group) ||
+      /^(Comment|UserComment|Author|Artist|Title|Description|Copyright|Keywords|Location|Creator|SerialNumber)$/i.test(tag.name);
+  });
 }
 
 export async function clearGps(file: File, outputSuffix = 'nogps'): Promise<MetadataWriteResult> {

@@ -27,3 +27,9 @@ jobs:
 
       - name: Verify
         run: npm run verify
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium --only-shell
+
+      - name: Test downloads in Chromium
+        run: npm run test:browser

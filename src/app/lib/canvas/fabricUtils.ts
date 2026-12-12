@@ -2,6 +2,7 @@
 
 import { Canvas, FabricImage, FabricText, Shadow, FabricObject, Rect } from 'fabric';
 import * as fabric from 'fabric';
+import { hasWatermark } from '../watermark/hasWatermark';
 import { CanvasConfig, FabricWatermarkObject } from '../../types/watermark';
 import { WatermarkConfig, ImageInfo } from '../../types';
 import {
@@ -24,7 +25,7 @@ FabricObject.ownDefaults.originY = 'top';
 const backgroundObjects = new WeakSet<FabricObject>();
 const fullscreenPatternCanvases = new WeakMap<FabricObject, fabric.StaticCanvas>();
 const watermarkImageCache = new Map<string, Promise<HTMLImageElement>>();
-const MAX_WATERMARK_IMAGE_CACHE = 16;
+const MAX_WATERMARK_IMAGE_CACHE = 2;
 
 function loadCachedImageElement(url: string): Promise<HTMLImageElement> {
   const existing = watermarkImageCache.get(url);
@@ -56,7 +57,7 @@ function loadCachedImageElement(url: string): Promise<HTMLImageElement> {
   return promise;
 }
 
-function getWatermarkObjects(canvas: Canvas): FabricObject[] {
+function getWatermarkObjects(canvas: fabric.StaticCanvas): FabricObject[] {
   const objects = canvas.getObjects();
   return objects.filter((obj, index) => {
     if (backgroundObjects.has(obj)) return false;
@@ -115,71 +116,40 @@ export function initializeCanvas(
  * 加载图片到Canvas
  * {{ Shrimp-X: Modify - 修复图片切换时Canvas尺寸适配问题. Approval: Cunzhi(ID:timestamp). }}
  */
-export function loadImageToCanvas(
-  canvas: Canvas,
-  imageInfo: ImageInfo
+export async function loadImageToCanvas(
+  canvas: fabric.StaticCanvas,
+  imageInfo: ImageInfo,
+  signal?: AbortSignal,
 ): Promise<FabricImage> {
-  return new Promise((resolve, reject) => {
-    FabricImage.fromURL(
-      imageInfo.url,
-      {
-        crossOrigin: 'anonymous'
-      }
-    ).then((img) => {
-      if (!img) {
-        reject(new Error('Failed to load image'));
-        return;
-      }
-
-      // 获取图片原始尺寸
-      const imageWidth = img.width || imageInfo.width;
-      const imageHeight = img.height || imageInfo.height;
-
-      // 定义最大显示尺寸（容器限制）
-      const maxDisplayWidth = 800;
-      const maxDisplayHeight = 600;
-
-      // 计算适合显示的尺寸，保持图片宽高比
-      const scaleX = maxDisplayWidth / imageWidth;
-      const scaleY = maxDisplayHeight / imageHeight;
-      const scale = Math.min(scaleX, scaleY, 1); // 不放大，只缩小
-
-      // 计算Canvas的新尺寸（基于缩放后的图片尺寸）
-      const newCanvasWidth = Math.round(imageWidth * scale);
-      const newCanvasHeight = Math.round(imageHeight * scale);
-
-      // 调整Canvas尺寸以适配图片
-      canvas.setDimensions({
-        width: newCanvasWidth,
-        height: newCanvasHeight
-      });
-
-      // 设置图片属性（填满整个Canvas）
-      img.set({
-        scaleX: scale,
-        scaleY: scale,
-        left: 0,
-        top: 0,
-        originX: 'left',
-        originY: 'top',
-        selectable: false,
-        evented: false,
-      });
-
-      // 标记底图对象，避免清理水印时误删底图
-      backgroundObjects.add(img);
-
-      // 原子清空并添加底图，避免多次中间重绘
-      const prevRenderOnAddRemove = canvas.renderOnAddRemove;
-      canvas.renderOnAddRemove = false;
-      disposeRemovedWatermarks(getWatermarkObjects(canvas));
-      canvas.clear();
-      canvas.add(img);
-      canvas.renderOnAddRemove = prevRenderOnAddRemove;
-      canvas.renderAll();
-      resolve(img);
-    }).catch(reject);
-  });
+  const img = await FabricImage.fromURL(imageInfo.url, { crossOrigin: 'anonymous', signal });
+  // 解码可能晚于下一次选图。必须在修改共享画布前检查取消状态。
+  if (signal?.aborted) {
+    img.dispose();
+    throw signal.reason;
+  }
+  const scale = Math.min(800 / img.width, 600 / img.height, 1);
+  const previous = canvas.renderOnAddRemove;
+  canvas.renderOnAddRemove = false;
+  try {
+    disposeRemovedWatermarks(getWatermarkObjects(canvas));
+    const oldImages = canvas.getObjects().filter((object) => backgroundObjects.has(object));
+    canvas.clear();
+    oldImages.forEach((object) => object.dispose());
+    canvas.setDimensions({
+      width: Math.max(1, Math.round(img.width * scale)),
+      height: Math.max(1, Math.round(img.height * scale)),
+    });
+    img.set({
+      scaleX: scale, scaleY: scale, left: 0, top: 0, originX: 'left', originY: 'top',
+      selectable: false, evented: false,
+    });
+    backgroundObjects.add(img);
+    canvas.add(img);
+  } finally {
+    canvas.renderOnAddRemove = previous;
+  }
+  canvas.renderAll();
+  return img;
 }
 
 /**
@@ -752,10 +722,10 @@ export async function createFullscreenWatermark(
  * 在内存中构建水印 Fabric 对象（不触发画布清空或渲染）
  */
 async function buildWatermarkObject(
-  canvas: Canvas,
+  canvas: fabric.StaticCanvas,
   config: WatermarkConfig
 ): Promise<FabricObject | null> {
-  if (!config.enabled) return null;
+  if (!hasWatermark(config)) return null;
 
   const currentZoom = canvas.getZoom();
   const displayWidth = canvas.getWidth();
@@ -780,7 +750,7 @@ async function buildWatermarkObject(
  * 彻底消除“先清空渲染无水印帧 -> 再异步渲染新水印帧”造成的闪烁。
  */
 export async function replaceWatermarkOnCanvas(
-  canvas: Canvas,
+  canvas: fabric.StaticCanvas,
   config: WatermarkConfig,
   shouldCancel?: () => boolean
 ): Promise<FabricWatermarkObject | null> {
@@ -869,7 +839,7 @@ export function removeWatermarkFromCanvas(
 /**
  * 清除所有水印
  */
-export function clearWatermarks(canvas: Canvas): void {
+export function clearWatermarks(canvas: fabric.StaticCanvas): void {
   const watermarks = getWatermarkObjects(canvas);
   if (watermarks.length === 0) return;
 
@@ -883,25 +853,14 @@ export function clearWatermarks(canvas: Canvas): void {
 
 export type ExportImageFormat = 'png' | 'jpeg' | 'webp';
 
-/**
- * 计算按原图分辨率导出所需的 multiplier 倍率
- */
-function getExportMultiplier(canvas: Canvas): number {
-  const objects = canvas.getObjects();
-  const backgroundImage = (
-    objects.find((obj) => backgroundObjects.has(obj)) ??
-    objects.find((obj) => obj.type?.toLowerCase() === 'image')
-  ) as FabricImage | undefined;
-
-  if (!backgroundImage) return 1;
-
-  const originalWidth = backgroundImage.getOriginalSize().width || backgroundImage.width || canvas.getWidth();
-  const originalHeight = backgroundImage.getOriginalSize().height || backgroundImage.height || canvas.getHeight();
-  const currentWidth = canvas.getWidth();
-  const currentHeight = canvas.getHeight();
-
-  if (currentWidth <= 0 || currentHeight <= 0) return 1;
-  return Math.max(originalWidth / currentWidth, originalHeight / currentHeight);
+// Fabric 将裁切尺寸乘以倍率后写入整数像素画布。直接从原图反算，避免预览取整带来白边或裁切。
+// 极小的余量抵消浮点除乘导致的向下取整（如 3023.9999999999995）。
+function exportGeometry(canvas: fabric.StaticCanvas) {
+  const image = canvas.getObjects().find((object) => backgroundObjects.has(object));
+  if (!(image instanceof FabricImage)) throw new Error('Missing source image');
+  const multiplier = 1 / image.scaleX;
+  const { width, height } = image.getOriginalSize();
+  return { multiplier, width: width / multiplier + 1e-7, height: height / multiplier + 1e-7 };
 }
 
 /**
@@ -912,11 +871,10 @@ export function exportCanvasAsImage(
   format: ExportImageFormat = 'png',
   quality: number = 1.0
 ): string {
-  const multiplier = getExportMultiplier(canvas);
   return canvas.toDataURL({
     format,
     quality: format === 'png' ? 1.0 : quality,
-    multiplier,
+    ...exportGeometry(canvas),
   });
 }
 
@@ -924,15 +882,14 @@ export function exportCanvasAsImage(
  * 异步导出Canvas为二进制 Blob（避免超大 Base64 字符串占用内存）
  */
 export function exportCanvasAsBlob(
-  canvas: Canvas,
+  canvas: fabric.StaticCanvas,
   format: ExportImageFormat = 'png',
   quality: number = 1.0
 ): Promise<Blob | null> {
-  const multiplier = getExportMultiplier(canvas);
   return canvas.toBlob({
     format,
     quality: format === 'png' ? 1.0 : quality,
-    multiplier,
+    ...exportGeometry(canvas),
   });
 }
 
@@ -1020,5 +977,7 @@ export function getObjectBounds(object: FabricObject): {
  * 销毁Canvas
  */
 export function disposeCanvas(canvas: Canvas): void {
-  canvas.dispose();
+  // 平铺图案的离屏画布不属于 Fabric 主画布自身的销毁范围。
+  disposeRemovedWatermarks(getWatermarkObjects(canvas));
+  void canvas.dispose().catch(() => undefined);
 }

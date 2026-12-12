@@ -51,7 +51,7 @@ JPEG and still WebP use MozJPEG and libwebp. OxiPNG optimizes PNG and APNG lossl
 - Edit common fields such as title, description, keywords, author, copyright, camera, lens, date, comments, and GPS.
 - Browse advanced EXIF, IPTC, XMP, ICC, PNG, WebP, File, System, and Composite tags.
 - Clear all metadata, GPS metadata, or selected fields.
-- Batch clear metadata and download results as ZIP.
+- Batch clear metadata and download results as ZIP. The editor re-reads the output and excludes files that fail removal checks.
 
 File, System, ExifTool, and Composite fields are read-only. Other tags can be edited when supported by ExifTool and the target format; failed writes are reported in the UI. Clearing all metadata also removes orientation and color profiles, which may change how an image is displayed.
 
@@ -97,6 +97,8 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ```bash
 npm run verify
+npx playwright install chromium --only-shell
+npm run test:browser
 ```
 
 `verify` runs type checking, zero-warning linting, metadata regression tests, a production build, and HTML smoke checks for the localized routes. The metadata tests use local WASM and generated fixtures without uploading files.
@@ -144,7 +146,8 @@ npm run lint         # Run ESLint
 npm run type-check   # Run TypeScript checks
 npm run test:metadata # Run metadata regression tests with local WASM
 npm run smoke:html   # Check static HTML metadata and localized pages
-npm run verify       # Run the full local verification suite
+npm run verify       # Check types, lint, metadata, build and static HTML
+npm run test:browser # Test real downloads from the production build (run after verify)
 ```
 
 ## Contributing

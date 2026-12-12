@@ -15,7 +15,7 @@ export function ToolWorkspace({ title, fileCount, locale, busy = false, status, 
   const [filesOpen, setFilesOpen] = useState(false);
   const copy = getCopy(locale).workspace;
   return (
-    <section className="tool-workspace" aria-label={title}>
+    <section className="tool-workspace" aria-label={title} data-local-files={fileCount > 0 || undefined}>
       <div className="tool-toolbar">
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
           <h2 className="text-base font-semibold lg:text-lg">{title}</h2>

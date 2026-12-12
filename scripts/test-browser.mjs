@@ -1,0 +1,264 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
+import { unzipSync } from 'fflate';
+import { chromium } from 'playwright';
+import sharp from 'sharp';
+
+// 只用内存合成图片。默认检查本地生产构建，发布后可显式指定站点复测。
+const host = '127.0.0.1';
+let server;
+async function startProduction() {
+  const socket = createServer().listen(0, host);
+  await once(socket, 'listening');
+  const { port } = socket.address();
+  socket.close();
+  await once(socket, 'close');
+  const baseURL = 'http://' + host + ':' + port;
+  server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', host, '-p', String(port)],
+    { stdio: 'inherit', windowsHide: true });
+  for (let i = 0; i < 100 && server.exitCode === null; i++) {
+    if (await fetch(baseURL).then(r => r.ok).catch(() => false)) return baseURL;
+    await delay(200);
+  }
+  throw new Error('Production server did not start');
+}
+
+const image = (width, height, background) => sharp({ create: { width, height, channels: 3, background } });
+const photo = {
+  name: 'location.jpg', mimeType: 'image/jpeg',
+  buffer: await image(740, 580, '#663377').withExif({
+    IFD0: { Artist: 'SAMPLE_AUTHOR' },
+    IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '22/1 32/1 0/1', GPSLongitudeRef: 'E', GPSLongitude: '114/1 3/1 0/1' },
+  }).jpeg().toBuffer(),
+};
+const png = async (name, w, h, color) => ({ name, mimeType: 'image/png', buffer: await image(w, h, color).png().toBuffer() });
+const small = await png('same.png', 640, 480, '#224488');
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const text = (page, label) => page.getByText(label, { exact: true }).first();
+async function upload(page, path, files) {
+  const response = await page.goto(path, { waitUntil: 'networkidle' });
+  assert.equal(response.status(), 200);
+  assert.equal(await page.locator('html').getAttribute('lang'), path.startsWith('/en') ? 'en' : 'zh-CN');
+  await page.locator('#tool-upload-input').setInputFiles(files);
+}
+async function download(page, locator) {
+  const [file] = await Promise.all([page.waitForEvent('download'), locator.click()]);
+  return readFile(await file.path());
+}
+
+async function watermark(page) {
+  await upload(page, '/en', [await png('same.png', 4032, 2266, '#552211'), small]);
+  const single = button(page, 'Export image');
+  const batch = button(page, 'Start processing (2 images)');
+  await batch.waitFor();
+  const output = await download(page, single);
+  const files = Object.values(unzipSync(await download(page, batch)));
+  assert.equal(files.length, 2);
+  const pixels = data => sharp(data).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await pixels(output);
+  assert.deepEqual([info.width, info.height], [4032, 2266]);
+  assert.equal((await sharp(files[1]).metadata()).width, 640);
+  // 检查整张底图透明度以及水印的像素范围，区分抗锯齿差异和真正的错图或位移。
+  function inspect(buffer) {
+    let changed = 0, mismatch = 0, largest = 0;
+    let left = info.width, top = info.height, right = 0, bottom = 0;
+    for (let i = 0; i < buffer.length; i += 4) {
+      if (buffer[i + 3] !== 255) throw new Error('Unexpected transparent padding');
+      if (buffer[i] !== 85) {
+        changed++;
+        const x = (i / 4) % info.width, y = Math.floor(i / 4 / info.width);
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+      }
+      const diff = Math.max(Math.abs(buffer[i] - data[i]), Math.abs(buffer[i + 1] - data[i + 1]), Math.abs(buffer[i + 2] - data[i + 2]));
+      if (diff) mismatch++;
+      largest = Math.max(largest, diff);
+    }
+    return { changed, left, top, right, bottom, mismatch, largest };
+  }
+  const original = inspect(data);
+  assert.ok(original.changed > 0 && original.changed < info.width * info.height / 2, 'Missing watermark or wrong image');
+  async function compare(file) {
+    const decoded = await pixels(file);
+    assert.deepEqual([decoded.info.width, decoded.info.height], [4032, 2266]);
+    const result = inspect(decoded.data);
+    // 同一浏览器重复绘制文字可能在个别边缘像素上相差一个色阶。
+    assert.ok(result.largest <= 1 && result.mismatch <= original.changed * 0.001, JSON.stringify(result));
+    for (const key of ['left', 'top', 'right', 'bottom']) assert.equal(result[key], original[key]);
+  }
+  await compare(files[0]);
+  // 人为推迟第二张底图的解码，确保切换时不能以新文件名导出旧画布。
+  await page.evaluate(() => {
+    const proto = HTMLImageElement.prototype;
+    const original = Object.getOwnPropertyDescriptor(proto, 'src');
+    Object.defineProperty(proto, 'src', {
+      ...original,
+      set(value) {
+        if (!String(value).startsWith('blob:')) return original.set.call(this, value);
+        Object.defineProperty(proto, 'src', original);
+        window.finishDecode = () => original.set.call(this, value);
+      },
+    });
+  });
+  const previews = page.locator('button.tool-file-preview');
+  await previews.nth(1).click();
+  await page.waitForFunction(() => !!window.finishDecode);
+  assert.ok(await single.isDisabled());
+  await previews.first().click();
+  await page.evaluate(() => window.finishDecode());
+  const selected = await download(page, single);
+  await compare(selected);
+  await page.getByRole('tab', { name: 'Image', exact: true }).click();
+  assert.ok(await single.isDisabled() && await batch.isDisabled(), 'Missing logo must block export');
+  await page.getByRole('tab', { name: 'Text', exact: true }).click();
+  await button(page, 'Clear watermark').click();
+  assert.ok(await single.isDisabled() && await batch.isDisabled(), 'Clear must also disable batch export');
+  // 水印开关会随设置保存在浏览器中，验证重新启用后恢复单张与批量导出。
+  await page.getByRole('switch', { name: 'Watermark settings' }).click();
+  await page.locator('button[aria-label="Export image"]:enabled').waitFor();
+  assert.ok(await batch.isEnabled());
+  await page.locator('#tool-upload-input').setInputFiles({ ...small, name: 'bad.png', buffer: Buffer.from('invalid') });
+  await page.getByText(/Cannot read image/).first().waitFor();
+}
+
+async function compression(page) {
+  const webp = { name: 'test.webp', mimeType: 'image/webp', buffer: await image(300, 200, '#706586').webp().toBuffer() };
+  await upload(page, '/en/compress', [photo, small, webp]);
+  const start = button(page, 'Start compression (3 files)');
+  await start.click();
+  await page.getByRole('button', { name: /^Stop compression/ }).click();
+  await start.click();
+  const all = button(page, 'Download all');
+  await all.waitFor();
+  const rows = page.locator('.tool-result-row');
+  assert.equal(await rows.count(), 3);
+  await button(page, 'Remove image: same.png').click();
+  assert.equal(await rows.count(), 2);
+  const files = unzipSync(await download(page, all));
+  assert.equal(Object.keys(files).length, 2);
+  assert.ok(Object.keys(files).every(name => !name.includes('same')));
+  const jpg = Object.entries(files).find(([name]) => name.endsWith('.jpg'));
+  assert.ok(jpg && !Buffer.from(jpg[1]).includes('SAMPLE_AUTHOR'), 'Author leaked from compression');
+  await page.getByRole('switch', { name: 'Deep compression' }).click();
+  assert.equal(await rows.count(), 0);
+  assert.ok(!await all.isVisible());
+  return Buffer.from(jpg[1]);
+}
+
+async function metadata(page, compressed) {
+  await upload(page, '/en/metadata', photo);
+  await text(page, 'GPSLatitude').waitFor();
+  assert.ok(await page.evaluate(() => window.workerRead), 'Worker failed; fallback hid a regression');
+  const save = button(page, 'Download current file');
+  assert.ok(await save.isDisabled());
+  // 引擎误报成功时，必须通过回读拦截带定位的原文件。
+  await page.evaluate(() => { window.simulateNoop = true; });
+  await button(page, 'Clear GPS').click();
+  await text(page, 'Could not verify removal. Download blocked. Please retry.').waitFor();
+  assert.ok(await save.isDisabled());
+  await page.evaluate(() => { window.simulateNoop = false; });
+  await button(page, 'Clear GPS').click();
+  const clean = await download(page, save);
+  await upload(page, '/en/metadata', { ...photo, buffer: clean });
+  await text(page, 'Artist').waitFor();
+  assert.equal(await text(page, 'GPSLatitude').count(), 0);
+  await upload(page, '/en/metadata', { ...photo, buffer: compressed });
+  await text(page, 'ImageWidth').waitFor();
+  assert.equal(await text(page, 'GPSLatitude').count(), 0);
+  assert.equal(await text(page, 'Artist').count(), 0);
+  await upload(page, '/en/metadata', [photo, { ...photo, name: 'blocked.jpg' }]);
+  await text(page, 'GPSLatitude').waitFor();
+  await text(page, 'Batch processing').click();
+  const archive = unzipSync(await download(page, button(page, 'Batch clear GPS')));
+  assert.equal(Object.keys(archive).length, 1);
+  assert.ok(Object.keys(archive)[0].includes('location'));
+  await text(page, '1 file(s) failed to process').waitFor();
+  await upload(page, '/en/metadata?no-worker', photo);
+  await text(page, 'GPSLatitude').waitFor();
+}
+
+async function mobile(page) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await upload(page, '/', await png('icon.png', 48, 48, '#3962c1'));
+  const single = button(page, '导出图片');
+  await single.waitFor();
+  await page.locator('.site-language').click();
+  await page.getByRole('dialog').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.equal((await sharp(await download(page, single)).metadata()).width, 48);
+  await upload(page, '/compress', photo);
+  await button(page, '开始压缩 (1 个文件)').click();
+  const output = await download(page, button(page, '下载全部'));
+  assert.equal((await sharp(output).metadata()).width, 740);
+  await upload(page, '/metadata', photo);
+  await text(page, 'GPSLatitude').waitFor();
+  await button(page, '清除全部元数据').click();
+  const clean = await download(page, button(page, '下载当前文件'));
+  assert.equal((await sharp(clean).metadata()).exif, undefined);
+}
+
+let browser;
+try {
+  const baseURL = process.env.TEST_BASE_URL || await startProduction();
+  const useChrome = process.platform === 'win32' && existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe');
+  const channel = process.env.PLAYWRIGHT_CHANNEL || (useChrome ? 'chrome' : undefined);
+  browser = await chromium.launch({ channel });
+  const page = await browser.newPage({ baseURL, viewport: { width: 1440, height: 960 } });
+  page.setDefaultTimeout(60000);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    if (location.search === '?no-worker') {
+      window.Worker = undefined;
+      return;
+    }
+    window.Worker = class extends Worker {
+      postMessage(request, options) {
+        if (request.action === 'readMetadata') {
+          const observe = ({ data }) => {
+            if (data.id !== request.id) return;
+            if (data.ok && Array.isArray(data.data)) window.workerRead = true;
+            this.removeEventListener('message', observe);
+          };
+          this.addEventListener('message', observe);
+        }
+        if (request.action === 'clearGps' && (window.simulateNoop || request.file.name === 'blocked.jpg')) {
+          const result = { success: true, file: request.file, failedTags: [] };
+          this.dispatchEvent(new MessageEvent('message', { data: { id: request.id, ok: true, data: result } }));
+          return;
+        }
+        super.postMessage(request, options);
+      }
+    };
+  });
+  try {
+    await watermark(page);
+    console.log('Watermark: pixels, duplicate names, ZIP, delayed decode, missing logo and clear passed');
+    const compressed = await compression(page);
+    console.log('Compression: restart, JPEG/PNG/WebP, deletion, ZIP and settings passed');
+    await metadata(page, compressed);
+    console.log('Metadata: Worker, GPS removal, re-upload, partial ZIP and fallback passed');
+    await mobile(page);
+    console.log('Mobile: Chinese language prompt, small icon, compression and metadata removal passed');
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error(error, errors, (await page.locator('body').innerText()).slice(0, 500));
+    throw error;
+  }
+} finally {
+  await browser?.close();
+  if (server && server.exitCode === null) {
+    const exited = once(server, 'exit');
+    server.kill();
+    await exited;
+  }
+}

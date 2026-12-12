@@ -63,19 +63,25 @@ export function dedupeFileName(fileName: string, usedNames: Set<string>): string
   return candidate;
 }
 
-/**
- * 使用 fflate 异步打包 ZIP（level: 0 仅归档不二次压缩，适合 JPG/PNG/WebP 等已压缩图片）。
- */
-export async function zipFilesStore(files: Record<string, Uint8Array>): Promise<Blob> {
-  const { zip } = await import('fflate');
-
-  return new Promise<Blob>((resolve, reject) => {
-    zip(files, { level: 0 }, (error, data) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-      resolve(new Blob([data as BlobPart], { type: 'application/zip' }));
-    });
+// STORE 流按 1 MiB 读取，避免同时持有所有原图的 ArrayBuffer 和完整 ZIP 字节数组。
+export async function zipFilesStore(files: Record<string, Blob>, signal?: AbortSignal): Promise<Blob> {
+  const { Zip, ZipPassThrough } = await import('fflate');
+  const parts: Blob[] = [];
+  const zip = new Zip((error, data) => {
+    if (error) throw error;
+    parts.push(new Blob([data as BlobPart]));
   });
+  const step = 1024 * 1024;
+  for (const [name, file] of Object.entries(files)) {
+    const entry = new ZipPassThrough(name);
+    zip.add(entry);
+    for (let offset = 0; offset < file.size; offset += step) {
+      signal?.throwIfAborted();
+      const chunk = await file.slice(offset, offset + step).arrayBuffer();
+      entry.push(new Uint8Array(chunk), offset + step >= file.size);
+    }
+    if (!file.size) entry.push(new Uint8Array(), true);
+  }
+  zip.end();
+  return new Blob(parts, { type: 'application/zip' });
 }

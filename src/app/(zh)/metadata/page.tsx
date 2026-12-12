@@ -1,4 +1,4 @@
-import { MetadataWorkspace } from './MetadataWorkspace';
+import { MetadataWorkspace } from '@/app/metadata/MetadataWorkspace';
 import { ToolGeoSection } from '@/components/ToolGeoSection';
 import { getCopy } from '@/app/lib/i18n';
 

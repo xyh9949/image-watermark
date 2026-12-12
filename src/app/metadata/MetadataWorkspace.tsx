@@ -40,6 +40,7 @@ import {
   getSupportedMetadataFormats,
   isSupportedMetadataFile,
   hasInvalidGpsDraft,
+  hasRemainingMetadata,
 } from '@/app/lib/metadata/exifToolEngine';
 import {
   clearGpsAsync,
@@ -96,32 +97,32 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
     [files, selectedFileIds]
   );
 
-  useEffect(() => {
-    if (activeId && files.some((fileState) => fileState.id === activeId)) return;
-    setActiveId(files[0]?.id ?? null);
-  }, [activeId, files]);
-
   const updateFileState = useCallback((id: string, updater: (fileState: MetadataFileState) => MetadataFileState) => {
     setFiles((currentFiles) => currentFiles.map((fileState) => (
       fileState.id === id ? updater(fileState) : fileState
     )));
   }, []);
 
-  const readAndStoreMetadata = useCallback(async (id: string, file: File, modified = false, failedTags: MetadataWriteResultTags = []) => {
+  // 先回读再提交新文件，读回失败或仍有目标字段时保留上一个文件供重试，禁止导出。
+  const readAndStoreMetadata = useCallback(async (
+    id: string, file: File, modified = false, failedTags: MetadataWriteResultTags = [],
+    removal?: 'all' | 'gps' | 'selected', keys?: string[],
+  ) => {
     updateFileState(id, (fileState) => ({
       ...fileState,
-      currentFile: file,
       status: 'reading',
       error: undefined,
     }));
 
     try {
       const tags = await readMetadataAsync(file);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
+      if (removal && hasRemainingMetadata(tags, removal, keys)) throw new Error(copy.messages.verifyFailed);
       const failedTagMap = new Map(failedTags.map((item) => [item.key, item.error]));
       const nextTags = tags.map((tag) => {
         const tagError = failedTagMap.get(tag.key);
-        return tagError ? { ...tag, changed: true, error: tagError } : tag;
+        // 回读值就是文件现状，部分写入失败只标红，不能把原值再作为新改动提交。
+        return tagError ? { ...tag, error: tagError } : tag;
       });
       const draft = buildDraftFromTags(nextTags);
 
@@ -136,16 +137,16 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
         modified: fileState.modified || modified,
         error: failedTags.length ? copy.messages.partialWrite : undefined,
       }));
-    } catch (metadataError) {
+      return true;
+    } catch {
       updateFileState(id, (fileState) => ({
         ...fileState,
-        currentFile: file,
         status: 'error',
-        modified: fileState.modified || modified,
-        error: metadataError instanceof Error ? metadataError.message : copy.messages.readFailed,
+        error: removal ? copy.messages.verifyFailed : copy.messages.readFailed,
       }));
+      return false;
     }
-  }, [copy.messages.partialWrite, copy.messages.readFailed, updateFileState]);
+  }, [copy.messages, updateFileState]);
 
   const onDrop = useCallback((acceptedFiles: File[]) => {
     const supportedFiles = acceptedFiles.filter(isSupportedMetadataFile);
@@ -175,6 +176,8 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
   };
 
   const removeFile = (id: string) => {
+    // 删除当前文件时同步选中剩余的第一张，避免先显示空白面板再切换。
+    if (id === activeId) setActiveId(files.find((item) => item.id !== id)?.id ?? null);
     setFiles((currentFiles) => currentFiles.filter((fileState) => fileState.id !== id));
     setSelectedFileIds((currentIds) => currentIds.filter((fileId) => fileId !== id));
   };
@@ -252,15 +255,16 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
     }
 
     updateFileState(activeFile.id, (fileState) => ({ ...fileState, status: 'writing', error: undefined }));
-    const result = await writeMetadataEntriesAsync(activeFile.currentFile, entries);
+    const result = await writeMetadataEntriesAsync(activeFile.currentFile, entries).catch(() => null);
     if (!mountedRef.current) return;
 
-    if (result.success && result.file) {
-      await readAndStoreMetadata(activeFile.id, result.file, true, result.failedTags);
-      setNotice(result.failedTags.length ? copy.messages.partialWrite : copy.messages.writeSuccess);
+    if (result?.success && result.file) {
+      if (await readAndStoreMetadata(activeFile.id, result.file, true, result.failedTags)) {
+        setNotice(result.failedTags.length ? copy.messages.partialWrite : copy.messages.writeSuccess);
+      } else setError(copy.messages.readFailed);
     } else {
-      markFailedTags(activeFile.id, result.failedTags, result.error || copy.messages.writeFailed);
-      setError(result.error || copy.messages.writeFailed);
+      markFailedTags(activeFile.id, result?.failedTags ?? [], copy.messages.writeFailed);
+      setError(copy.messages.writeFailed);
     }
 
     setOperationMode(null);
@@ -274,15 +278,15 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
     setError(null);
     updateFileState(activeFile.id, (fileState) => ({ ...fileState, status: 'writing', error: undefined }));
 
-    const result = mode === 'all'
-      ? await clearMetadataAsync(activeFile.currentFile)
+    const result = await (mode === 'all'
+      ? clearMetadataAsync(activeFile.currentFile)
       : mode === 'gps'
-        ? await clearGpsAsync(activeFile.currentFile)
-        : await clearSelectedMetadataAsync(activeFile.currentFile, activeFile.selectedTagKeys);
+        ? clearGpsAsync(activeFile.currentFile)
+        : clearSelectedMetadataAsync(activeFile.currentFile, activeFile.selectedTagKeys)).catch(() => null);
     if (!mountedRef.current) return;
 
-    if (result.success && result.file) {
-      await readAndStoreMetadata(activeFile.id, result.file, true, result.failedTags);
+    if (result?.success && result.file && !result.failedTags.length &&
+        await readAndStoreMetadata(activeFile.id, result.file, true, [], mode, activeFile.selectedTagKeys)) {
       setNotice(
         mode === 'all'
           ? copy.messages.clearAllSuccess
@@ -291,8 +295,8 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
             : copy.messages.clearSelectedSuccess
       );
     } else {
-      markFailedTags(activeFile.id, result.failedTags, result.error || copy.messages.writeFailed);
-      setError(result.error || copy.messages.writeFailed);
+      updateFileState(activeFile.id, (state) => ({ ...state, status: 'error', error: copy.messages.verifyFailed }));
+      setError(copy.messages.verifyFailed);
     }
 
     setOperationMode(null);
@@ -311,24 +315,25 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
     for (const fileState of selectedFiles) {
       if (!mountedRef.current) break;
       updateFileState(fileState.id, (currentFileState) => ({ ...currentFileState, status: 'writing', error: undefined }));
-      const result = mode === 'all'
-        ? await clearMetadataAsync(fileState.currentFile)
-        : await clearGpsAsync(fileState.currentFile);
+      const result = await (mode === 'all'
+        ? clearMetadataAsync(fileState.currentFile)
+        : clearGpsAsync(fileState.currentFile)).catch(() => null);
       if (!mountedRef.current) break;
 
-      if (result.success && result.file) {
+      if (result?.success && result.file && !result.failedTags.length &&
+          await readAndStoreMetadata(fileState.id, result.file, true, [], mode)) {
         completedFiles.push(result.file);
-        await readAndStoreMetadata(fileState.id, result.file, true, result.failedTags);
       } else {
         failedNames.push(fileState.currentFile.name);
         updateFileState(fileState.id, (currentFileState) => ({
           ...currentFileState,
           status: 'error',
-          error: result.error || copy.messages.writeFailed,
+          error: copy.messages.verifyFailed,
         }));
       }
     }
 
+    if (!mountedRef.current) return;
     if (completedFiles.length > 0) {
       try {
         await downloadZip(completedFiles, mode === 'all' ? 'metadata_cleaned' : 'metadata_gps_removed');
@@ -346,7 +351,7 @@ export function MetadataWorkspace({ locale }: { locale: Locale }) {
   };
 
   const downloadActiveFile = () => {
-    if (!activeFile) return;
+    if (!activeFile?.modified || activeFile.status !== 'ready' || hasChangedFields) return;
     downloadModifiedFile(activeFile.currentFile);
   };
 
@@ -846,7 +851,8 @@ function EditPanel({
             {operationMode === 'apply' ? <Loader2 className="size-4 animate-spin" /> : <PencilLine className="size-4" />}
             {operationMode === 'apply' ? copy.editor.applying : copy.editor.apply}
           </Button>
-          <Button variant="outline" size="icon" onClick={onDownload} disabled={isWriting}
+          <Button variant="outline" size="icon" onClick={onDownload}
+            disabled={isWriting || !fileState.modified || fileState.status !== 'ready' || hasChangedFields}
             title={copy.editor.download} aria-label={copy.editor.download}><Download className="size-4" /></Button>
         </div>
         <small>{getCopy(locale).workspace.originalSafe}</small>
@@ -923,11 +929,10 @@ function displayMetadataValue(value: unknown): string {
 }
 
 async function downloadZip(files: File[], prefix: string) {
-  const zipFiles: Record<string, Uint8Array> = {};
+  const zipFiles: Record<string, Blob> = {};
 
   for (const [index, file] of files.entries()) {
-    const arrayBuffer = await file.arrayBuffer();
-    zipFiles[`${String(index + 1).padStart(2, '0')}_${file.name}`] = new Uint8Array(arrayBuffer);
+    zipFiles[`${String(index + 1).padStart(2, '0')}_${file.name}`] = file;
   }
 
   // 使用异步 STORE 模式打包，避免 zipSync 阻塞主线程和对已压缩图片做无意义的二次压缩

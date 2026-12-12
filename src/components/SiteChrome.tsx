@@ -1,9 +1,8 @@
 'use client';
 
-import { useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import { Button, Tag, Tooltip } from 'antd';
+import { usePathname } from 'next/navigation';
+import { Button, Modal, Tag, Tooltip } from 'antd';
 import { Github, Globe2, ShieldCheck, Stamp } from 'lucide-react';
 import { APP_VERSION, GITHUB_URL } from '@/app/lib/site';
 import { getCopy, getHtmlLang, getLanguageHref, getLocaleFromPathname } from '@/app/lib/i18n';
@@ -11,14 +10,14 @@ import { TopNavigation } from './TopNavigation';
 
 export function SiteChrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
+  const [modal, modalContext] = Modal.useModal();
   const locale = getLocaleFromPathname(pathname);
   const copy = getCopy(locale).site;
   const workspace = getCopy(locale).workspace;
   const htmlLang = getHtmlLang(locale);
-  useEffect(() => { document.documentElement.lang = htmlLang; }, [htmlLang]);
   return (
     <div className="min-h-dvh flex flex-col" lang={htmlLang}>
+      {modalContext}
       <header className="site-header">
         <Link href={locale === 'en' ? '/en' : '/'} className="site-brand">
           <span className="brand-mark"><Stamp className="size-4" aria-hidden="true" /></span>
@@ -29,10 +28,15 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
           <span className="local-processing"><ShieldCheck className="size-4" aria-hidden="true" />{workspace.local}</span>
           <Button type="text" href={getLanguageHref(pathname)} className="site-language" aria-label={copy.languageAria}
             onClick={(event) => {
-              // 普通点击保留本地编辑状态，修饰键点击仍使用浏览器的新标签页行为。
+              // 两种语言使用独立静态根布局；跨语言刷新前提醒用户保留本地文件。
               if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+              if (!document.querySelector('[data-local-files="true"]')) return;
               event.preventDefault();
-              router.push(getLanguageHref(pathname));
+              modal.confirm({
+                title: copy.languageAria,
+                content: copy.languageWarning,
+                onOk: () => window.location.assign(getLanguageHref(pathname)),
+              });
             }}>
             <Globe2 className="size-4" aria-hidden="true" /><span>{copy.languageLabel}</span>
           </Button>

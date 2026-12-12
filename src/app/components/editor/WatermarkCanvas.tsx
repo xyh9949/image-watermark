@@ -2,7 +2,7 @@
 
 'use client';
 
-import React, { useEffect, useCallback, useRef } from 'react';
+import React, { useEffect, useCallback, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   RotateCcw,
@@ -45,7 +45,8 @@ export function WatermarkCanvas({
   const currentImage = useImageStore((s) => s.images.find((img) => img.id === s.currentImageId) || null);
   const currentConfig = useWatermarkStore((s) => s.currentConfig);
   const lastRenderedImageRef = useRef<unknown>(null);
-  const loadedImageKeyRef = useRef<string | null>(null);
+  const [loadedId, setLoadedId] = useState<string | null>(null);
+  const updateConfig = useWatermarkStore((s) => s.updateConfig);
 
   const {
     canvasRef,
@@ -54,7 +55,6 @@ export function WatermarkCanvas({
     watermarks,
     loadImage,
     replaceWatermark,
-    clearAllWatermarks,
     exportImage,
     exportBlob,
     fitToContainer,
@@ -67,25 +67,17 @@ export function WatermarkCanvas({
 
   // 仅当选中的底图真正切换时重载画布，避免因对象引用或水印变更触发底图重绘闪烁
   useEffect(() => {
-    if (!currentImage) {
-      loadedImageKeyRef.current = null;
-      return;
-    }
-    if (!isReady) return;
-
-    const imageKey = `${currentImage.id}:${currentImage.url}`;
-    if (loadedImageKeyRef.current === imageKey) return;
-
-    let cancelled = false;
+    if (!isReady || !currentImage) return;
+    const controller = new AbortController();
 
     const loadCurrentImage = async () => {
       try {
-        await loadImage(currentImage);
-        if (cancelled) return;
-        loadedImageKeyRef.current = imageKey;
+        await loadImage(currentImage, controller.signal);
+        if (controller.signal.aborted) return;
+        setLoadedId(currentImage.id);
         fitToContainer();
       } catch (error) {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           console.error('Failed to load image to canvas:', error);
         }
       }
@@ -94,13 +86,13 @@ export function WatermarkCanvas({
     void loadCurrentImage();
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [isReady, currentImage, loadImage, fitToContainer]);
 
   // 按动画帧合批并原子替换水印：先完整构造新水印再同帧替换旧水印，彻底消除闪烁
   useEffect(() => {
-    if (!isReady || !canvasImage) return;
+    if (!isReady || !canvasImage || loadedId !== currentImage?.id) return;
 
     let cancelled = false;
     const isNewImage = lastRenderedImageRef.current !== canvasImage;
@@ -131,10 +123,15 @@ export function WatermarkCanvas({
       cancelled = true;
       cancelAnimationFrame(frameId);
     };
-  }, [isReady, canvasImage, currentConfig, replaceWatermark]);
+  }, [isReady, canvasImage, currentConfig, replaceWatermark, loadedId, currentImage?.id]);
+
+  // 文件名、已解码底图和当前配置必须属于同一帧，切图或替换 Logo 时不导出旧内容。
+  const canExport = isReady && !!currentImage && loadedId === currentImage.id &&
+    currentConfig.enabled && watermarks[0]?.config === currentConfig;
 
   // 保留原格式（含 WebP）导出单图，优先使用 Blob 降低内存开销
   const handleExport = useCallback(async () => {
+    if (!canExport) return;
     const { format, extension } = resolveExportFormat(currentImage?.type);
     const quality = format === 'png' ? 1.0 : 0.92;
     const fileName = currentImage?.name || 'image';
@@ -150,7 +147,7 @@ export function WatermarkCanvas({
     if (blob) {
       downloadBlob(blob, downloadName);
     }
-  }, [exportBlob, exportImage, onExport, currentImage]);
+  }, [canExport, exportBlob, exportImage, onExport, currentImage]);
 
   // 适应窗口
   const handleFitToWindow = useCallback(() => {
@@ -159,18 +156,19 @@ export function WatermarkCanvas({
 
   // 使用 Blob URL 在新标签页安全预览（兼容 CSP 且避免巨型 Base64 字符串拼接）
   const handlePreview = useCallback(async () => {
+    if (!canExport) return;
     const { format } = resolveExportFormat(currentImage?.type);
     const quality = format === 'png' ? 1.0 : 0.92;
     const blob = await exportBlob(format, quality);
     if (blob) {
       openBlobPreview(blob);
     }
-  }, [exportBlob, currentImage?.type]);
+  }, [canExport, exportBlob, currentImage?.type]);
 
   // 清除水印
   const handleClearWatermarks = useCallback(() => {
-    clearAllWatermarks();
-  }, [clearAllWatermarks]);
+    updateConfig({ enabled: false });
+  }, [updateConfig]);
 
   return (
     <section className={`tool-preview-shell ${className}`}>
@@ -197,6 +195,7 @@ export function WatermarkCanvas({
               variant="ghost"
               size="icon"
               onClick={handlePreview}
+              disabled={!canExport}
               title={labels.preview}
               aria-label={labels.preview}
             >
@@ -219,7 +218,7 @@ export function WatermarkCanvas({
               onClick={handleExport}
               title={labels.exportTitle}
               aria-label={labels.exportTitle}
-              disabled={!isReady}
+              disabled={!canExport}
             >
               <Download className="h-4 w-4" />
             </Button>

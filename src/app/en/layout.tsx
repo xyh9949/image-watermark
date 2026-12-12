@@ -1,8 +1,13 @@
 import { ReactNode } from 'react';
 import type { Metadata } from 'next';
 import { OG_IMAGE_URL, SITE_NAME, SITE_URL } from '../lib/site';
+import { DocumentLayout } from '../DocumentLayout';
+
+export { viewport } from '../DocumentLayout';
 
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
+  applicationName: 'Image Watermark',
   title: 'Batch Image Watermark Tool - Free Online Text and Logo Watermarks',
   description: 'Free browser-based batch image watermark tool for adding text watermarks, logo watermarks, and tiled watermarks to JPG, PNG, and WebP images. Images are processed locally and are not uploaded to a server.',
   alternates: {
@@ -38,5 +43,5 @@ export const metadata: Metadata = {
 };
 
 export default function EnglishLayout({ children }: { children: ReactNode }) {
-  return children;
+  return <DocumentLayout lang="en">{children}</DocumentLayout>;
 }

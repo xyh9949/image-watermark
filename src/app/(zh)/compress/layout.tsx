@@ -1,6 +1,6 @@
 import { ReactNode } from 'react';
 import type { Metadata } from 'next';
-import { OG_IMAGE_URL, SITE_NAME, SITE_URL } from '../lib/site';
+import { OG_IMAGE_URL, SITE_NAME, SITE_URL } from '@/app/lib/site';
 
 export const metadata: Metadata = {
   title: '批量图片压缩工具 - 免费在线压缩 JPEG/PNG/WebP/GIF',
