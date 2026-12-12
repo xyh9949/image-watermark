@@ -2,7 +2,7 @@
 
 English | [简体中文](README_CN.md)
 
-Browser-based image tools for batch watermarking, image compression, and EXIF / metadata editing. Files are processed locally in the browser and are not uploaded to a server.
+Browser-based image tools for batch watermarking, image compression, format conversion, and EXIF / metadata editing. Files are processed locally in the browser and are not uploaded to a server.
 
 [Live demo](https://iw.vidocat.com/) · [Roadmap](ROADMAP.md) · [Report an issue](https://github.com/xyh9949/image-watermark/issues)
 
@@ -18,7 +18,7 @@ Browser-based image tools for batch watermarking, image compression, and EXIF / 
 
 Most quick image tools require uploads, accounts, or server-side processing. Image Watermark is designed for privacy-sensitive workflows where the browser should do the work:
 
-- No image upload for watermarking, compression, or metadata editing.
+- No image upload for watermarking, compression, conversion, or metadata editing.
 - No account, database, or server-side file storage.
 - Batch workflows for repeated publishing tasks.
 - Chinese and English routes for both users and search engines.
@@ -26,7 +26,7 @@ Most quick image tools require uploads, accounts, or server-side processing. Ima
 
 ## Tools
 
-Paste a supported image with Ctrl+V or Cmd+V in any of the three tools. Text fields retain their normal paste and undo behavior.
+Paste a supported image with Ctrl+V or Cmd+V in any of the four tools. Text fields retain their normal paste and undo behavior.
 
 ### Batch Watermark Tool
 
@@ -49,6 +49,12 @@ Paste a supported image with Ctrl+V or Cmd+V in any of the three tools. Text fie
 - Download individual files or a ZIP archive.
 
 JPEG and still WebP use MozJPEG and libwebp. OxiPNG optimizes PNG and APNG losslessly. GIF and animated WebP retain their frames and support optional metadata removal. Smart mode preserves dimensions. Target size tries a limited range of quality settings for still JPEG and WebP. It can also downscale still JPEG, WebP and PNG only when Allow resizing is enabled. Animations are never flattened to meet a limit.
+
+### [Batch Image Converter](https://iw.vidocat.com/en/convert)
+
+- Convert still images between JPG, PNG, WebP and AVIF. Import HEIC/HEIF photos and rasterize self-contained SVGs at a chosen width.
+- Adjust lossy quality and the JPG background. PNG, WebP and AVIF support transparency. New files do not copy the original EXIF or GPS data.
+- Download individual results or a ZIP. Limits: 50 MB per input, 32 megapixels and 16384 pixels per side. Animated images are not supported.
 
 ### EXIF / Metadata Tool
 
@@ -128,9 +134,11 @@ docker run -p 3000:3000 image-watermark
 | --- | --- |
 | `/` | Chinese watermark tool |
 | `/compress` | Chinese compression tool |
+| `/convert` | Chinese image converter |
 | `/metadata` | Chinese EXIF / metadata tool |
 | `/en` | English watermark tool |
 | `/en/compress` | English compression tool |
+| `/en/convert` | English image converter |
 | `/en/metadata` | English EXIF / metadata tool |
 | `/sitemap.xml` | Sitemap |
 | `/llms.txt` | AI-readable project summary |
@@ -175,4 +183,4 @@ Please do not open public issues for security-sensitive reports. See [SECURITY.m
 
 MIT License. See [LICENSE](LICENSE).
 
-See [compression codec licenses](public/compression-licenses.txt) for third-party notices.
+See [compression codec licenses](public/compression-licenses.txt) and [conversion codec licenses](public/conversion-licenses.txt) for third-party notices.

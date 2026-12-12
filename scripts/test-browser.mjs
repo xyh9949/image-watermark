@@ -337,6 +337,94 @@ async function metadata(page, compressed) {
   await text(page, 'GPSLatitude').waitFor();
 }
 
+async function conversion(page) {
+  const svg = {
+    name: 'sample.svg', mimeType: 'image/svg+xml',
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"><circle cx="50" cy="30" r="24" fill="red"/></svg>'),
+  };
+  // 固定的合成 HEIC 样本：48×32，RGB(210, 50, 20)，由 libheif 编码。
+  const heic = {
+    name: 'sample.heic', mimeType: 'image/heic',
+    buffer: Buffer.from(await readFile(new URL('./fixtures/solid.heic.base64', import.meta.url), 'utf8'), 'base64'),
+  };
+  const pixel = (bytes, left, top) => sharp(bytes).extract({ left, top, width: 1, height: 1 }).raw().toBuffer();
+  const format = value => page.locator('.ant-segmented').getByText(value, { exact: true }).click();
+  const start = button(page, 'Convert images');
+  const single = button(page, 'Download image');
+  const zip = button(page, 'Download ZIP (2)');
+  await upload(page, '/en/convert', [svg, heic]);
+  assert.equal(await page.locator('.site-language').getAttribute('href'), '/convert');
+  const width = page.locator('#svg-width');
+  await width.fill('16385');
+  assert.ok(await start.isDisabled());
+  await width.fill('600');
+  await page.locator('.ant-color-picker-trigger').click();
+  await page.locator('.ant-color-picker-presets-color').last().click();
+  await page.keyboard.press('Escape');
+  await start.click();
+  const jpgs = unzipSync(await download(page, zip));
+  assert.deepEqual(Object.keys(jpgs), ['sample.jpg', 'sample_2.jpg']);
+  const converted = await sharp(jpgs['sample.jpg']).metadata();
+  assert.deepEqual([converted.format, converted.width, converted.height], ['jpeg', 600, 360]);
+  const [r, g, b] = await pixel(jpgs['sample.jpg'], 0, 0);
+  assert.ok(r < 35 && g > 100 && g < 140 && b > 240, 'JPG background color was not applied');
+  assert.ok((await pixel(jpgs['sample.jpg'], 300, 180))[0] > 240, 'SVG center was not rasterized');
+  const phone = await sharp(jpgs['sample_2.jpg']).metadata();
+  assert.deepEqual([phone.format, phone.width, phone.height], ['jpeg', 48, 32]);
+  const [red, green, blue] = await pixel(jpgs['sample_2.jpg'], 2, 2);
+  assert.ok(red > 190 && green < 70 && blue < 40);
+
+  // 逐次用导出文件作为下一轮输入，核对容器与像素，避免只改扩展名或导出空图。
+  await format('PNG');
+  assert.equal(await zip.count(), 0);
+  await start.click();
+  const png = await download(page, single);
+  assert.equal((await sharp(png).metadata()).format, 'png');
+  assert.deepEqual([...(await pixel(png, 300, 180))], [255, 0, 0, 255]);
+  assert.equal((await pixel(png, 0, 0))[3], 0);
+  let input = { name: 'roundtrip.png', mimeType: 'image/png', buffer: png };
+  for (const [type, container] of [['WebP', 'webp'], ['AVIF', 'heif'], ['PNG', 'png']]) {
+    await button(page, 'Clear').click();
+    await page.locator('#tool-upload-input').setInputFiles(input);
+    await format(type);
+    await start.click();
+    const buffer = await download(page, single);
+    const meta = await sharp(buffer).metadata();
+    assert.deepEqual([meta.format, meta.width, meta.height, meta.hasAlpha], [container, 600, 360, true]);
+    assert.equal((await pixel(buffer, 0, 0))[3], 0);
+    assert.ok((await pixel(buffer, 300, 180))[0] > 235);
+    input = { name: 'roundtrip.' + type.toLowerCase(), mimeType: 'image/' + type.toLowerCase(), buffer };
+  }
+  await button(page, 'Clear').click();
+  const animated = await sharp(Buffer.alloc(32 * 64 * 3, 200), { raw: { width: 32, height: 64, channels: 3, pageHeight: 32 } })
+    .composite([{ input: await image(16, 16, '#1256ff').png().toBuffer(), top: 0, left: 0 }])
+    .webp({ delay: [100, 200] }).toBuffer();
+  assert.equal((await sharp(animated).metadata()).pages, 2);
+  await page.locator('#tool-upload-input').setInputFiles([
+    { name: 'animated.webp', mimeType: 'image/webp', buffer: animated },
+    { name: 'broken.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('invalid') },
+  ]);
+  await paste(page, photo);
+  await start.click();
+  const successful = await sharp(await download(page, single)).metadata();
+  assert.deepEqual([successful.format, successful.width, successful.exif], ['png', 740, undefined]);
+  assert.equal(await page.locator('.tool-action-bar [aria-live]').innerText(), 'Converted 1 / 3 · Failed 2');
+  await text(page, 'animated.webp').click();
+  await text(page, 'Animated files are not supported. Choose a still image.').waitFor();
+  await button(page, 'Clear').click();
+  await page.locator('#tool-upload-input').setInputFiles({
+    ...svg, buffer: Buffer.from(svg.buffer.toString().replace('</svg>', '<animate attributeName="x" dur="1s" values="0;10"/></svg>')),
+  });
+  await start.click();
+  await text(page, 'Animated files are not supported. Choose a still image.').waitFor();
+  assert.equal(await single.count(), 0);
+  await page.setViewportSize({ width: 320, height: 800 });
+  assert.equal(await page.locator('.tool-navigation a').count(), 4);
+  assert.ok(await page.locator('.tool-navigation .ant-menu-item').evaluateAll(items => items.every(item =>
+    item.scrollWidth <= item.clientWidth && item.querySelector('a').offsetWidth <= item.clientWidth)));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+}
+
 async function mobile(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await upload(page, '/', await png('icon.png', 48, 48, '#3962c1'));
@@ -351,6 +439,10 @@ async function mobile(page) {
   await button(page, '开始压缩 (1 个文件)').click();
   const output = await download(page, button(page, '下载全部'));
   assert.equal((await sharp(output).metadata()).width, 740);
+  await upload(page, '/convert', small);
+  assert.equal(await page.locator('.site-language').getAttribute('href'), '/en/convert');
+  await button(page, '开始转换').click();
+  assert.equal((await sharp(await download(page, button(page, '下载图片'))).metadata()).format, 'jpeg');
   await upload(page, '/metadata', photo);
   await text(page, 'GPSLatitude').waitFor();
   await button(page, '清除全部元数据').click();
@@ -403,6 +495,8 @@ try {
     console.log('Target size: byte limits, resizing, transparency, animation protection, ZIP and slider passed');
     await metadata(page, compressed);
     console.log('Metadata: Worker, GPS removal, re-upload, partial ZIP and fallback passed');
+    await conversion(page);
+    console.log('Conversion: SVG pixels, HEIC, JPG background, alpha round trips, mixed batch, ZIP and navigation passed');
     await mobile(page);
     console.log('Mobile: Chinese language prompt, small icon, compression and metadata removal passed');
     assert.deepEqual(errors, []);

@@ -7,68 +7,16 @@ const packageJson = JSON.parse(readFileSync(path.join(root, 'package.json'), 'ut
 const version = packageJson.version;
 const siteUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://iw.vidocat.com').replace(/\/$/, '');
 
-const htmlPages = [
-  {
-    route: '/',
-    file: path.join(appDir, 'index.html'),
-    canonical: siteUrl,
-    alternates: {
-      'zh-CN': siteUrl,
-      en: `${siteUrl}/en`,
-    },
-    english: false,
-  },
-  {
-    route: '/compress',
-    file: path.join(appDir, 'compress.html'),
-    canonical: `${siteUrl}/compress`,
-    alternates: {
-      'zh-CN': `${siteUrl}/compress`,
-      en: `${siteUrl}/en/compress`,
-    },
-    english: false,
-  },
-  {
-    route: '/metadata',
-    file: path.join(appDir, 'metadata.html'),
-    canonical: `${siteUrl}/metadata`,
-    alternates: {
-      'zh-CN': `${siteUrl}/metadata`,
-      en: `${siteUrl}/en/metadata`,
-    },
-    english: false,
-  },
-  {
-    route: '/en',
-    file: path.join(appDir, 'en.html'),
-    canonical: `${siteUrl}/en`,
-    alternates: {
-      'zh-CN': siteUrl,
-      en: `${siteUrl}/en`,
-    },
-    english: true,
-  },
-  {
-    route: '/en/compress',
-    file: path.join(appDir, 'en', 'compress.html'),
-    canonical: `${siteUrl}/en/compress`,
-    alternates: {
-      'zh-CN': `${siteUrl}/compress`,
-      en: `${siteUrl}/en/compress`,
-    },
-    english: true,
-  },
-  {
-    route: '/en/metadata',
-    file: path.join(appDir, 'en', 'metadata.html'),
-    canonical: `${siteUrl}/en/metadata`,
-    alternates: {
-      'zh-CN': `${siteUrl}/metadata`,
-      en: `${siteUrl}/en/metadata`,
-    },
-    english: true,
-  },
-];
+const htmlPages = ['', '/en'].flatMap(prefix => ['', '/compress', '/convert', '/metadata'].map(tool => {
+  const route = prefix + tool;
+  return {
+    route: route || '/',
+    file: path.join(appDir, (route.slice(1) || 'index') + '.html'),
+    canonical: siteUrl + route,
+    alternates: { 'zh-CN': siteUrl + tool, en: siteUrl + '/en' + tool },
+    english: prefix === '/en',
+  };
+}));
 
 const failures = [];
 
@@ -198,9 +146,8 @@ if (sitemapMeta?.status !== 200) {
   fail(`/sitemap.xml expected status 200, got ${sitemapMeta?.status ?? 'missing meta status'}`);
 }
 
-for (const route of ['', '/compress', '/metadata', '/en', '/en/compress', '/en/metadata']) {
-  const url = `${siteUrl}${route}`;
-  if (!sitemap.includes(url)) {
+for (const { canonical: url } of htmlPages) {
+  if (!sitemap.includes(`<loc>${url}</loc>`)) {
     fail(`/sitemap.xml missing ${url}`);
   }
 }
@@ -208,8 +155,8 @@ for (const route of ['', '/compress', '/metadata', '/en', '/en/compress', '/en/m
 const llmsFile = path.join(root, 'public', 'llms.txt');
 const llms = readRequired(llmsFile, '/llms.txt');
 
-for (const route of ['/', '/compress', '/metadata', '/en', '/en/compress', '/en/metadata']) {
-  const url = route === '/' ? `${siteUrl}/` : `${siteUrl}${route}`;
+for (const { route } of htmlPages) {
+  const url = siteUrl + route;
   if (!llms.includes(url)) {
     fail(`/llms.txt missing ${url}`);
   }

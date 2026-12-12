@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.0 - 2026-12-12
+
+- Add a local batch image converter in Chinese and English with JPG, PNG, WebP and AVIF outputs, HEIC/HEIF input and scalable SVG rasterization.
+- Support adjustable quality, JPG background color, transparent outputs, cancellation, retries and duplicate-safe ZIP downloads.
+
 ## 1.7.0 - 2026-12-12
 
 - Add an optional per-image size limit, with 100 KB, 200 KB, 500 KB and 1 MB presets and custom KB values. Smart mode remains the default.

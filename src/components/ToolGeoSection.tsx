@@ -2,13 +2,11 @@ import { Disclosure } from '@/components/ui/disclosure';
 import { getCopy, type Locale } from '@/app/lib/i18n';
 import { GITHUB_URL, SITE_URL } from '@/app/lib/site';
 
-export type ToolKind = 'watermark' | 'compress' | 'metadata';
+export type ToolKind = 'watermark' | 'compress' | 'convert' | 'metadata';
 
 function getToolRoutePath(tool: ToolKind, locale: Locale): string {
   const prefix = locale === 'en' ? '/en' : '';
-  if (tool === 'compress') return `${prefix}/compress`;
-  if (tool === 'metadata') return `${prefix}/metadata`;
-  return prefix || '/';
+  return tool === 'watermark' ? prefix || '/' : `${prefix}/${tool}`;
 }
 
 /**
@@ -16,12 +14,7 @@ function getToolRoutePath(tool: ToolKind, locale: Locale): string {
  */
 export function ToolGeoSection({ locale, tool }: { locale: Locale; tool: ToolKind }) {
   const allCopy = getCopy(locale);
-  const copy =
-    tool === 'compress'
-      ? allCopy.compress.geo
-      : tool === 'metadata'
-        ? allCopy.metadata.geo
-        : allCopy.home.geo;
+  const copy = (tool === 'watermark' ? allCopy.home : allCopy[tool]).geo;
 
   const routePath = getToolRoutePath(tool, locale);
   const pageUrl = routePath === '/' ? SITE_URL : `${SITE_URL}${routePath}`;

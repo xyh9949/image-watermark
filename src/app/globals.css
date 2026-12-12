@@ -152,6 +152,11 @@
 .tool-navigation .ant-menu-item-icon { display:inline-flex; width:16px; height:16px; }
 .tool-navigation .ant-menu-title-content { margin-inline-start:0!important; }
 .tool-navigation a { font-size:13px; white-space:nowrap; }
+@media (max-width:520px) {
+  .tool-navigation .ant-menu .ant-menu-item { padding-inline:1px!important; }
+  .tool-navigation .ant-menu .ant-menu-item-icon { display:none!important; }
+  .tool-navigation .ant-menu a { font-size:12px; }
+}
 .site-global-actions { display:flex; align-items:center; gap:20px; }
 .local-processing,.site-language { display:flex; align-items:center; gap:6px; font-size:12px; white-space:nowrap; }
 .local-processing { color:var(--muted-foreground); }

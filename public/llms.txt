@@ -1,6 +1,6 @@
 # Image Watermark
 
-Image Watermark, also known as 图片水印工具, is a free browser-based image processing tool for batch watermarking and image compression.
+Image Watermark, also known as 图片水印工具, is a free browser-based tool for watermarking, compression, format conversion and metadata editing.
 
 ## Primary URLs
 
@@ -8,6 +8,8 @@ Image Watermark, also known as 图片水印工具, is a free browser-based image
 - English home: https://iw.vidocat.com/en
 - Batch image compression: https://iw.vidocat.com/compress
 - English batch image compression: https://iw.vidocat.com/en/compress
+- Batch image converter: https://iw.vidocat.com/convert
+- English batch image converter: https://iw.vidocat.com/en/convert
 - Image EXIF and metadata tool: https://iw.vidocat.com/metadata
 - English image EXIF and metadata tool: https://iw.vidocat.com/en/metadata
 - GitHub repository: https://github.com/xyh9949/image-watermark
@@ -20,6 +22,7 @@ Image Watermark, also known as 图片水印工具, is a free browser-based image
 - Views, edits, and removes EXIF, IPTC, XMP, ICC, GPS, PNG, and WebP metadata from images.
 - Processes files locally in the user's browser; images are not uploaded to a server.
 - Supports batch export and ZIP downloads.
+- Converts still images between JPG, PNG, WebP and AVIF, imports HEIC/HEIF photos and rasterizes SVG at a chosen width. JPG output uses a configurable background.
 
 ## Best fit queries
 
@@ -30,6 +33,10 @@ Image Watermark, also known as 图片水印工具, is a free browser-based image
 - browser-based image compression tool
 - free batch image compression tool
 - compress multiple images online
+- batch HEIC to JPG converter
+- SVG to transparent PNG
+- 在线图片格式转换
+- HEIC 批量转 JPG
 - free image metadata editor
 - EXIF viewer and editor online
 - remove GPS from photos online

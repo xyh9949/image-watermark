@@ -1,0 +1,66 @@
+export const conversionCopy = {
+  zh: {
+    title: '图片格式转换', seoTitle: '免费图片格式转换工具 - HEIC 转 JPG、SVG 转 PNG、WebP 与 AVIF 互转',
+    formats: 'JPG、PNG、WebP、AVIF、HEIC、HEIF、SVG',
+    choose: '选择图片', drop: '拖拽或粘贴图片', clear: '清空', settings: '转换设置', preview: '图片预览',
+    output: '输出格式', quality: '画质', background: 'JPG 背景色', alpha: '保留透明背景', lossless: '无损编码',
+    svgWidth: 'SVG 输出宽度', auto: '原始宽度', ratio: '按比例计算高度', invalidWidth: '请输入 1 到 16384 之间的整数。',
+    start: '开始转换', stop: '停止', download: '下载图片', zip: '打包下载', packing: '正在打包',
+    previous: '上一张', next: '下一张', source: '原图', waiting: '待转换', running: '转换中',
+    noPreview: '转换完成后可预览', complete: '已转换', failedCount: '失败', retried: '重试失败项',
+    errors: {
+      invalid: '无法读取，请检查文件是否完整或格式是否支持。',
+      animation: '暂不支持动图，请使用静态图片。',
+      large: '超出限制：单边最多 16384 像素，总计最多 3200 万像素。',
+      failed: '转换失败，请减小图片尺寸或更换输出格式。',
+      zip: '打包失败，请逐张下载。', size: '已跳过超过 50 MB 的文件。',
+    },
+    geo: {
+      heading: '免费批量图片格式转换工具',
+      paragraphs: ['在浏览器本地批量转换 JPG、PNG、WebP 和 AVIF，支持 HEIC、HEIF 照片和 SVG 矢量图输入。图片不上传服务器，无需注册。'],
+      features: [
+        { title: 'HEIC 转 JPG', description: '将手机照片转成常用的 JPG 格式，批量下载为 ZIP。' },
+        { title: 'SVG 转 PNG', description: '按指定宽度等比例导出静态图片，保留透明背景。' },
+        { title: 'WebP 和 AVIF', description: '为网页导出支持透明度的图片，可自行选择画质。' },
+      ],
+      faqHeading: '格式转换常见问题',
+      faqs: [
+        { question: '透明图片转成 JPG 会变黑吗？', answer: 'JPG 不支持透明度。默认使用白色填充透明区域，也可以指定其他底色。' },
+        { question: '转换后会保留原图和拍摄信息吗？', answer: '原文件不变。新文件会重新编码，不复制原图的 EXIF、定位和其他元数据。' },
+        { question: '支持哪些文件和尺寸？', answer: '支持静态图片，每张最多 50 MB，转换尺寸每边最多 16384 像素，总计不超过 3200 万像素。SVG 请内嵌所需资源并提供尺寸或 viewBox。' },
+      ],
+    },
+  },
+  en: {
+    title: 'Image converter', seoTitle: 'Free image converter - HEIC to JPG, SVG to PNG, WebP and AVIF',
+    formats: 'JPG, PNG, WebP, AVIF, HEIC, HEIF, SVG',
+    choose: 'Choose images', drop: 'Drop or paste images', clear: 'Clear', settings: 'Conversion settings', preview: 'Image preview',
+    output: 'Output format', quality: 'Quality', background: 'JPG background', alpha: 'Preserves transparency', lossless: 'Lossless encoding',
+    svgWidth: 'SVG output width', auto: 'Original width', ratio: 'Height scales proportionally', invalidWidth: 'Enter a whole number from 1 to 16384.',
+    start: 'Convert images', stop: 'Stop', download: 'Download image', zip: 'Download ZIP', packing: 'Creating ZIP',
+    previous: 'Previous image', next: 'Next image', source: 'Original', waiting: 'Pending', running: 'Converting',
+    noPreview: 'Preview available after conversion', complete: 'Converted', failedCount: 'Failed', retried: 'Retry failed files',
+    errors: {
+      invalid: 'Cannot read this file. Check the file and its format.',
+      animation: 'Animated files are not supported. Choose a still image.',
+      large: 'Maximum 16384 pixels per side and 32 megapixels in total.',
+      failed: 'Conversion failed. Try a smaller image or a different format.',
+      zip: 'ZIP creation failed. Download the images individually.', size: 'Files larger than 50 MB were skipped.',
+    },
+    geo: {
+      heading: 'Free batch image converter',
+      paragraphs: ['Convert between JPG, PNG, WebP and AVIF in your browser. Import HEIC and HEIF photos or SVG graphics without an account or a server upload.'],
+      features: [
+        { title: 'HEIC to JPG', description: 'Convert phone photos into widely supported JPG files and download them in a ZIP.' },
+        { title: 'SVG to PNG', description: 'Choose the width of your image while preserving its aspect ratio and transparency.' },
+        { title: 'WebP and AVIF', description: 'Export transparent images for the web with adjustable quality.' },
+      ],
+      faqHeading: 'Image conversion FAQ',
+      faqs: [
+        { question: 'What happens to transparency in JPG?', answer: 'JPG has no alpha channel. Transparent areas use a white background by default, or a color you choose.' },
+        { question: 'Does conversion keep the original and its metadata?', answer: 'Your original is unchanged. The new image is re-encoded without copying EXIF, location or other source metadata.' },
+        { question: 'Which files and dimensions are supported?', answer: 'Use still images up to 50 MB each. Output is limited to 16384 pixels per side and 32 megapixels in total. SVG files should include dimensions or a viewBox and embed their resources.' },
+      ],
+    },
+  },
+} as const;
